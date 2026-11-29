@@ -5,6 +5,8 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ProjectMemoryStore } from "../src/memory/project-memory.js";
+
 const runIndexForPathsMock = vi.fn();
 const runIndexForProjectMock = vi.fn();
 
@@ -29,6 +31,7 @@ describe("auto-index watcher", () => {
       ...savedEnv,
       CODEBASE_PATH: codebasePath,
       LOCAL_DOCS_PATH: "",
+      INFIMIUM_DATA_DIR: join(tempDir, "data"),
       OLLAMA_HOST: "http://localhost:11434"
     };
   });
@@ -64,5 +67,27 @@ describe("auto-index watcher", () => {
 
     expect(runIndexForPathsMock).toHaveBeenCalledOnce();
     handle.stop();
+  });
+
+  it("does not re-index configured roots as separate projects", async () => {
+    const docsPath = join(tempDir, "docs");
+    await mkdir(docsPath, { recursive: true });
+    await writeFile(join(docsPath, "guide.md"), "# Guide\n", "utf8");
+    process.env.LOCAL_DOCS_PATH = docsPath;
+    const store = new ProjectMemoryStore();
+    try {
+      store.remember({ projectPath: docsPath, summary: "Docs project" });
+    } finally {
+      store.close();
+    }
+
+    const { startAutoIndex } = await import("../src/cli/watch-cmd.js");
+    const handle = await startAutoIndex({ scanIntervalMs: 10_000 });
+    await handle.runNow();
+    handle.stop();
+
+    expect(runIndexForPathsMock).toHaveBeenCalledOnce();
+    expect(runIndexForProjectMock).not.toHaveBeenCalledWith(docsPath);
+    expect(runIndexForProjectMock).not.toHaveBeenCalledWith(codebasePath);
   });
 });

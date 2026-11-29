@@ -56,7 +56,7 @@ describe("project overview", () => {
 
   it("detects languages when the project is opened through a symlink", async () => {
     const linkedPath = join(projectPath, "..", `linked-${Date.now()}`);
-    await symlink(projectPath, linkedPath, "dir");
+    await symlink(projectPath, linkedPath, process.platform === "win32" ? "junction" : "dir");
     try {
       const overview = await readProjectOverview(linkedPath);
       expect(overview.languages).toEqual([{ name: "Dart", files: 1 }]);

@@ -97,8 +97,8 @@ export async function createProjectFilePolicy(
       const relativePath = isWithinRoot(requestedRelativePath)
         ? requestedRelativePath
         : normalizePath(relative(canonicalRootPath, canonicalProjectPath(absolutePath)));
-      if (!relativePath || relativePath.startsWith("../")) {
-        return relativePath.startsWith("../");
+      if (!relativePath || relativePath === ".." || relativePath.startsWith("../")) {
+        return relativePath === ".." || relativePath.startsWith("../");
       }
 
       return (

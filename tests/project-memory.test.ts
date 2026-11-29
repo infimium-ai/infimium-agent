@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
@@ -83,7 +83,7 @@ describe("project memory", () => {
         createdAt: 1_000
       });
 
-      expect(store.getActiveProjectPath()).toBe("/repo-a");
+      expect(store.getActiveProjectPath()).toBe(resolve("/repo-a"));
 
       store.saveContextSnapshot({
         projectPath: "/repo-b",
@@ -93,8 +93,8 @@ describe("project memory", () => {
         updatedAt: 2_000
       });
 
-      expect(store.getActiveProjectPath()).toBe("/repo-b");
-      expect(store.getKnownProjectPaths()).toEqual(["/repo-a", "/repo-b"]);
+      expect(store.getActiveProjectPath()).toBe(resolve("/repo-b"));
+      expect(store.getKnownProjectPaths()).toEqual([resolve("/repo-a"), resolve("/repo-b")]);
       expect(store.getWatchedProjectCount()).toBe(2);
     } finally {
       store.close();
@@ -295,11 +295,11 @@ describe("project memory", () => {
 
       const db = new Database(dbPath, { readonly: true });
       const eventCount = db.prepare(
-        "SELECT COUNT(*) AS count FROM project_changes WHERE project_path = '/repo'"
-      ).get() as { count: number };
+        "SELECT COUNT(*) AS count FROM project_changes WHERE project_path = ?"
+      ).get(resolve("/repo")) as { count: number };
       const snapshotCount = db.prepare(
-        "SELECT COUNT(*) AS count FROM context_snapshot_history WHERE project_path = '/repo'"
-      ).get() as { count: number };
+        "SELECT COUNT(*) AS count FROM context_snapshot_history WHERE project_path = ?"
+      ).get(resolve("/repo")) as { count: number };
       db.close();
 
       expect(eventCount.count).toBe(500);

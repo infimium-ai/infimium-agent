@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -17,7 +17,7 @@ describe("dep-graph command", () => {
     process.env = {
       ...savedEnv,
       INFIMIUM_DATA_DIR: tempDir,
-      CODEBASE_PATH: "/repo"
+      CODEBASE_PATH: resolve("/repo")
     };
 
     const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
@@ -34,8 +34,8 @@ describe("dep-graph command", () => {
         imported_file TEXT NOT NULL,
         PRIMARY KEY (source_file, imported_file)
       );
-      INSERT INTO symbol_locations VALUES ('runDoctorCommand', '/repo/src/commands/doctor.ts', 1);
-      INSERT INTO file_imports VALUES ('/repo/src/index.ts', '/repo/src/commands/doctor.ts');
+      INSERT INTO symbol_locations VALUES ('runDoctorCommand', '${resolve("/repo/src/commands/doctor.ts")}', 1);
+      INSERT INTO file_imports VALUES ('${resolve("/repo/src/index.ts")}', '${resolve("/repo/src/commands/doctor.ts")}');
     `);
     db.close();
   });
@@ -54,7 +54,7 @@ describe("dep-graph command", () => {
 
     const output = String(logMock.mock.calls[0]?.[0]);
     expect(output).toContain("Symbol: runDoctorCommand()");
-    expect(output).toContain("Defined in: src/commands/doctor.ts");
-    expect(output).toContain("→ src/index.ts");
+    expect(output).toContain(`Defined in: ${join("src", "commands", "doctor.ts")}`);
+    expect(output).toContain(join("src", "index.ts"));
   });
 });

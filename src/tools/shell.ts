@@ -111,7 +111,9 @@ function spawnCommand(
 ): Promise<ShellResult> {
   const start = Date.now();
   const controller = new AbortController();
-  const timeoutSeconds = Math.max(timeout, 1);
+  const timeoutSeconds = Number.isFinite(timeout) && timeout > 0
+    ? timeout
+    : DEFAULT_TIMEOUT_SECONDS;
   const timer = setTimeout(() => {
     controller.abort();
   }, timeoutSeconds * 1_000);
@@ -133,11 +135,11 @@ function spawnCommand(
     });
 
     child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+      stdout = appendCapped(stdout, chunk.toString("utf8"));
     });
 
     child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
+      stderr = appendCapped(stderr, chunk.toString("utf8"));
     });
 
     child.on("error", (error: NodeJS.ErrnoException) => {
@@ -190,6 +192,14 @@ function capOutput(value: string, streamName: "stdout" | "stderr"): string {
   }
 
   return `${value.slice(0, OUTPUT_LIMIT)}\n[${streamName} truncated at 10,000 chars]`;
+}
+
+function appendCapped(current: string, chunk: string): string {
+  if (current.length >= OUTPUT_LIMIT + 1) {
+    return current;
+  }
+
+  return current + chunk.slice(0, OUTPUT_LIMIT + 1 - current.length);
 }
 
 export function formatShellResult(result: ShellResult): string {

@@ -64,8 +64,8 @@ describe("plan command", () => {
     const output = formatPlanResult(result, "/repo");
 
     expect(output).toContain("Infimium plan dry run");
-    expect(output).toContain("src/commands/doctor.ts:40-72");
-    expect(output).toContain("Imported by: src/index.ts");
+    expect(output).toContain(join("src", "commands", "doctor.ts") + ":40-72");
+    expect(output).toContain("Imported by: " + join("src", "index.ts"));
     expect(output).toContain("LLM call skipped");
   });
 
@@ -82,7 +82,7 @@ describe("plan command", () => {
     expect(prompt).toContain("Task:");
     expect(prompt).toContain("add a doctor command");
     expect(prompt).toContain("runDoctorCommand");
-    expect(prompt).toContain("Imported by: src/index.ts");
+    expect(prompt).toContain("Imported by: " + join("src", "index.ts"));
   });
 
   it("generates a plan and optionally writes plan.md", async () => {

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resolve } from "node:path";
 
 import { runSemanticCodeSearch } from "../src/tools/semantic-code-search.js";
 
@@ -64,7 +65,7 @@ describe("CodeSearchTool", () => {
       include: ["documents", "metadatas", "distances"],
       where: {
         $and: [
-          { projectPath: { $eq: "/code" } },
+          { projectPath: { $eq: resolve("/code") } },
           { language: { $eq: "typescript" } }
         ]
       }
@@ -191,5 +192,32 @@ describe("CodeSearchTool", () => {
     );
 
     expect(output).toBe("Code search unavailable. Embedded vector index could not be opened.");
+  });
+
+  it("caps oversized topK values and applies an embedding timeout", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(embeddingResponse());
+    vi.stubGlobal("fetch", fetchMock);
+    const collection = {
+      count: vi.fn().mockResolvedValue(1),
+      query: vi.fn().mockResolvedValue({
+        documents: [[]],
+        metadatas: [[]],
+        distances: [[]]
+      })
+    };
+
+    await runSemanticCodeSearch(
+      {
+        codebasePath: "/code",
+        ollamaHost: "http://ollama.test",
+        vectorClient: fakeClient(collection)
+      },
+      "price calculation logic",
+      undefined,
+      10_000
+    );
+
+    expect(collection.query.mock.calls[0]?.[0].nResults).toBe(50);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
   });
 });

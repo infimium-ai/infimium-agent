@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -173,7 +173,7 @@ describe("context layer", () => {
   it("can write a passive background snapshot without changing the active project", async () => {
     const memoryStore = new ProjectMemoryStore(dbPath);
     try {
-      memoryStore.setActiveProjectPath("/active-repo", 1_000);
+      memoryStore.setActiveProjectPath(resolve("/active-repo"), 1_000);
 
       const writer = new ContextLayerWriter({
         projectPath,
@@ -183,7 +183,7 @@ describe("context layer", () => {
       });
       await writer.refresh();
 
-      expect(memoryStore.getActiveProjectPath()).toBe("/active-repo");
+      expect(memoryStore.getActiveProjectPath()).toBe(resolve("/active-repo"));
     } finally {
       memoryStore.close();
     }

@@ -48,4 +48,14 @@ describe("FetchUrlTool", () => {
 
     expect(output).toBe("Timeout fetching https://example.com/slow");
   });
+
+  it("rejects non-HTTP URL schemes without making a request", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchMock);
+
+    const output = await runFetchUrl("file:///etc/passwd");
+
+    expect(output).toContain("Only http and https URLs are supported");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

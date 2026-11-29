@@ -716,9 +716,12 @@ export class ProjectMemoryStore {
   }
 
   getMemoryCheckpoints(projectPath: string, limit = 5): MemoryCheckpoint[] {
+    const safeLimit = Number.isFinite(limit)
+      ? Math.min(50, Math.max(1, Math.trunc(limit)))
+      : 5;
     return (this.db.prepare(
       "SELECT payload FROM memory_checkpoints WHERE project_path = ? ORDER BY rowid DESC LIMIT ?"
-    ).all(resolve(projectPath), Math.min(50, Math.max(1, limit))) as Array<{ payload: string }>)
+    ).all(resolve(projectPath), safeLimit) as Array<{ payload: string }>)
       .map((row) => JSON.parse(row.payload) as MemoryCheckpoint);
   }
 
@@ -745,7 +748,7 @@ export class ProjectMemoryStore {
 
   configureMemoryUpdates(projectPath: string, enabled: boolean, intervalMs = 300_000): void {
     if (!Number.isInteger(intervalMs) || intervalMs < 10_000 || intervalMs > 86_400_000) {
-      throw new Error("Memory update interval must be between 10 and 86400 seconds");
+      throw new Error("Memory update interval must be between 10 seconds and 24 hours");
     }
     this.db.prepare(`INSERT INTO memory_update_settings
       (project_path, enabled, interval_ms, next_run_at, last_error) VALUES (?, ?, ?, ?, NULL)
@@ -930,6 +933,7 @@ export class ProjectMemoryStore {
     this.ensureColumn("project_state", "active_session_id", "TEXT");
     this.ensureColumn("context_snapshots", "snapshot_format", "TEXT NOT NULL DEFAULT 'json'");
     this.ensureColumn("context_snapshot_history", "snapshot_format", "TEXT NOT NULL DEFAULT 'json'");
+    this.normalizeStoredProjectPaths();
     this.normalizeDuplicateActiveSessions();
     this.db.exec(
       `CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_sessions_one_active
@@ -960,8 +964,10 @@ export class ProjectMemoryStore {
     this.db.exec("BEGIN IMMEDIATE;");
     try {
       for (const projectRow of projectRows) {
-        const projectPath = readString(projectRow.project_path);
-        if (!projectPath || this.getActiveSession(projectPath)) continue;
+        const rawProjectPath = readString(projectRow.project_path);
+        if (!rawProjectPath) continue;
+        const projectPath = resolve(rawProjectPath);
+        if (this.getActiveSession(projectPath)) continue;
         const events = this.db
           .prepare(
             `SELECT project_path, event_type, summary, details, created_at
@@ -970,10 +976,10 @@ export class ProjectMemoryStore {
              ORDER BY COALESCE(created_at, 0) DESC, rowid DESC
              LIMIT 50`
           )
-          .all(projectPath) as EventRow[];
+          .all(rawProjectPath) as EventRow[];
         if (events.length === 0) continue;
         events.reverse();
-        const state = this.getProjectState(projectPath);
+        const state = this.getProjectState(rawProjectPath);
         const sessionId = randomUUID();
         const startedAt = readNullableNumber(events[0] as SqliteRow, "created_at") ?? Date.now();
         this.db
@@ -999,9 +1005,15 @@ export class ProjectMemoryStore {
             event.createdAt
           );
         }
-        this.db
-          .prepare("UPDATE project_state SET active_session_id = ? WHERE project_path = ?")
-          .run(sessionId, projectPath);
+        this.upsertState({
+          projectPath,
+          currentTask: state.currentTask,
+          inferCurrentTask: false,
+          lastPlanPath: state.lastPlanPath,
+          lastNote: state.lastNote ?? String(events.at(-1)?.summary ?? ""),
+          activeSessionId: sessionId,
+          updatedAt: startedAt
+        });
       }
       this.db
         .prepare(
@@ -1020,6 +1032,40 @@ export class ProjectMemoryStore {
     const rows = this.db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name?: unknown }>;
     if (!rows.some((row) => row.name === columnName)) {
       this.db.exec(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${columnType}`);
+    }
+  }
+
+  private normalizeStoredProjectPaths(): void {
+    const tables = [
+      "active_project",
+      "memory_sessions",
+      "memory_scratchpad",
+      "project_state",
+      "project_changes",
+      "memory_archive",
+      "memory_ledger",
+      "context_snapshots",
+      "context_snapshot_history",
+      "project_overviews"
+    ];
+    for (const table of tables) {
+      const exists = this.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(table);
+      if (!exists) continue;
+      const rows = this.db
+        .prepare(`SELECT DISTINCT project_path FROM ${table} WHERE project_path IS NOT NULL`)
+        .all() as Array<{ project_path?: unknown }>;
+      for (const row of rows) {
+        const raw = readString(row.project_path);
+        if (!raw) continue;
+        const resolved = resolve(raw);
+        if (resolved !== raw) {
+          this.db
+            .prepare(`UPDATE ${table} SET project_path = ? WHERE project_path = ?`)
+            .run(resolved, raw);
+        }
+      }
     }
   }
 

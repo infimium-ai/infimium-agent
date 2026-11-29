@@ -8,6 +8,8 @@ export type SearchResult = {
 
 const BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search";
 const TINYFISH_SEARCH_URL = "https://api.search.tinyfish.ai";
+const MAX_SEARCH_RESULTS = 10;
+const FETCH_TIMEOUT_MS = 15_000;
 
 export class MissingSearchApiKeyError extends Error {
   constructor() {
@@ -127,6 +129,14 @@ function isRetryableStatus(status: number): boolean {
   return status === 429 || status >= 500;
 }
 
+function normalizeMaxResults(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 5;
+  }
+
+  return Math.min(MAX_SEARCH_RESULTS, Math.max(1, Math.trunc(value)));
+}
+
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -145,11 +155,12 @@ export class WebSearchTool {
       throw new MissingSearchApiKeyError();
     }
 
+    const limit = normalizeMaxResults(maxResults);
     if (this.config.searchProvider === "tinyfish") {
-      return this.searchTinyfish(query, maxResults);
+      return this.searchTinyfish(query, limit);
     }
 
-    return this.searchBrave(query, maxResults);
+    return this.searchBrave(query, limit);
   }
 
   private async searchTinyfish(query: string, maxResults: number): Promise<SearchResult[]> {
@@ -184,15 +195,11 @@ export class WebSearchTool {
   }
 
   private async fetchWithRetry(url: URL, headers: Record<string, string>): Promise<Response> {
-    let response = await fetch(url, {
-      headers
-    });
+    let response = await this.fetchWithTimeout(url, headers);
 
     if (isRetryableStatus(response.status)) {
       await delay(1_000);
-      response = await fetch(url, {
-        headers
-      });
+      response = await this.fetchWithTimeout(url, headers);
     }
 
     if (!response.ok) {
@@ -200,6 +207,29 @@ export class WebSearchTool {
     }
 
     return response;
+  }
+
+  private async fetchWithTimeout(
+    url: URL,
+    headers: Record<string, string>
+  ): Promise<Response> {
+    try {
+      return await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+      });
+    } catch (error: unknown) {
+      if (
+        error instanceof Error &&
+        (error.name === "AbortError" || error.name === "TimeoutError")
+      ) {
+        throw new Error(
+          `${this.providerName()} Search API timed out after ${FETCH_TIMEOUT_MS / 1000}s`
+        );
+      }
+
+      throw error;
+    }
   }
 
   private providerName(): string {
