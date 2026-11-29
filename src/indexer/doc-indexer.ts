@@ -1,6 +1,6 @@
 import { readFile, stat } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
-import { basename, extname, isAbsolute, relative, resolve } from "node:path";
+import { basename, extname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { load } from "cheerio";
 import { glob } from "glob";
@@ -394,10 +394,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isWithinRoot(filePath: string, rootPath: string): boolean {
   const relativePath = relative(rootPath, filePath);
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith("../") &&
+      !relativePath.startsWith("..\\") &&
+      !isAbsolute(relativePath))
+  );
 }
 
 export function displayPath(rootPath: string, filePath: string): string {
   const rel = relative(rootPath, filePath);
-  return rel && !rel.startsWith("..") ? rel : basename(filePath);
+  return rel && !(rel === ".." || rel.startsWith("../") || rel.startsWith("..\\")) ? rel : basename(filePath);
 }

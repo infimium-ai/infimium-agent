@@ -398,7 +398,7 @@ function formatPathList(paths: string[], codebasePath: string): string {
 
 function displayPath(filePath: string, codebasePath: string): string {
   const relativePath = relative(codebasePath, filePath);
-  return relativePath && !relativePath.startsWith("..") ? relativePath : filePath;
+  return relativePath && !(relativePath === ".." || relativePath.startsWith("../") || relativePath.startsWith("..\\")) ? relativePath : filePath;
 }
 
 function collapseWhitespace(text: string): string {

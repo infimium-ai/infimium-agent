@@ -46,7 +46,7 @@ describe("project file policy", () => {
     const sourcePath = join(targetPath, "src", "index.ts");
     await mkdir(join(targetPath, "src"), { recursive: true });
     await writeFile(sourcePath, "export const ready = true;\n", "utf8");
-    await symlink(targetPath, linkedPath, "dir");
+    await symlink(targetPath, linkedPath, process.platform === "win32" ? "junction" : "dir");
 
     const policy = await createProjectFilePolicy(linkedPath);
 

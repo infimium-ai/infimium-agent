@@ -18,6 +18,10 @@ export class FetchUrlTool {
       return `Invalid URL: ${url}`;
     }
 
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      return `Invalid URL: ${url}. Only http and https URLs are supported.`;
+    }
+
     const controller = new AbortController();
     const timeout = setTimeout(() => {
       controller.abort();

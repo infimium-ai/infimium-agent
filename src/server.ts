@@ -555,7 +555,7 @@ export function createServer(): Server {
   const server = new Server(
     {
       name: "infimium",
-      version: "0.5.10"
+      version: "0.5.12"
     },
     {
       capabilities: {

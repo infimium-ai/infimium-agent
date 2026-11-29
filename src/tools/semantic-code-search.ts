@@ -13,6 +13,8 @@ import {
 const COLLECTION_NAME = "infimium_code";
 const OLLAMA_EMBEDDING_MODEL = "nomic-embed-text";
 const SKELETON_LENGTH = 300;
+const MAX_TOP_K = 50;
+const OLLAMA_TIMEOUT_MS = 30_000;
 
 export type CodeResult = {
   name: string;
@@ -125,6 +127,10 @@ export class CodeSearchTool {
     if (!codebasePath) {
       throw new CodeSearchNotConfiguredError();
     }
+    if (!Number.isFinite(topK) || topK < 1) {
+      topK = 5;
+    }
+    topK = Math.min(MAX_TOP_K, Math.max(1, Math.trunc(topK)));
 
     try {
       const collection = await this.getCollection();
@@ -232,7 +238,8 @@ export class CodeSearchTool {
       body: JSON.stringify({
         model: OLLAMA_EMBEDDING_MODEL,
         prompt: query
-      })
+      }),
+      signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS)
     });
 
     if (!response.ok) {

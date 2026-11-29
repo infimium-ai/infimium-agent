@@ -103,4 +103,33 @@ describe("WebSearchTool", () => {
       "Search failed: Tinyfish Search API failed with status 401"
     );
   });
+
+  it("clamps oversized result limits before calling the provider", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValue(jsonResponse({ web: { results: [] } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await runWebSearch(
+      { searchApiKey: "test-key", searchProvider: "brave" },
+      "infimium",
+      10_000
+    );
+
+    const [url] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toContain("count=10");
+  });
+
+  it("reports provider timeouts with a clear message", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockRejectedValue(new DOMException("The operation timed out", "TimeoutError"));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const output = await runWebSearch(
+      { searchApiKey: "test-key", searchProvider: "brave" },
+      "infimium",
+      5
+    );
+
+    expect(output).toBe("Search failed: Brave Search API timed out after 15s");
+  });
 });

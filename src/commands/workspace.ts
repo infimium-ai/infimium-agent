@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { basename, relative, resolve } from "node:path";
+import { basename, relative, resolve, sep } from "node:path";
 
 import { stringify as stringifyYaml } from "yaml";
 
@@ -65,7 +65,7 @@ export function buildWorkspaceManifest(
       }
       usedIds.add(id);
 
-      const relativePath = relative(rootPath, absolutePath) || ".";
+      const relativePath = (relative(rootPath, absolutePath) || ".").split(sep).join("/");
       return {
         id,
         path: relativePath.startsWith(".") ? relativePath : `./${relativePath}`,

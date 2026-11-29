@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
-import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { glob } from "glob";
 
@@ -19,6 +19,7 @@ import {
 const COLLECTION_NAME = "infimium_code";
 const OLLAMA_EMBEDDING_MODEL = "nomic-embed-text";
 const CODE_INDEX_SCHEMA_VERSION = "2";
+const OLLAMA_TIMEOUT_MS = 30_000;
 const SQLITE_DB_PATH = dataPath("infimium_code.db");
 const require = createRequire(import.meta.url);
 
@@ -110,7 +111,18 @@ export class CodeIndexer {
     }
 
     for (const filePath of filePaths) {
-      const result = await this.indexFile(collection, filePath, rootPath, vectorFilePaths);
+      let result: { skipped: boolean; symbolsIndexed: number; attempted: boolean };
+      try {
+        result = await this.indexFile(collection, filePath, rootPath, vectorFilePaths);
+      } catch (error: unknown) {
+        stats.filesFailed += 1;
+        if (verbose) {
+          const message = error instanceof Error ? error.message : String(error);
+          console.log(`  [FAIL]   ${relative(rootPath, filePath)} — ${message}`);
+        }
+        continue;
+      }
+
       if (result.skipped) {
         stats.filesSkipped += 1;
         if (verbose) {
@@ -166,7 +178,7 @@ export class CodeIndexer {
 
   private async findCodeFiles(rootPath: string): Promise<string[]> {
     const policy = await createProjectFilePolicy(rootPath);
-    const matches = await glob("**/*.{ts,tsx,js,jsx,py,dart,go,rs,java}", {
+    const matches = await glob("**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,gs,py,dart,go,rs,java,cs,rb,php}", {
       cwd: policy.rootPath,
       absolute: true,
       nodir: true,
@@ -283,7 +295,8 @@ export class CodeIndexer {
       body: JSON.stringify({
         model: OLLAMA_EMBEDDING_MODEL,
         prompt: promptText
-      })
+      }),
+      signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS)
     });
 
     if (!response.ok) {

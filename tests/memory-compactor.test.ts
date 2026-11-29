@@ -32,6 +32,7 @@ describe("memory compactor", () => {
         currentTask: "Build memory compaction",
         eventType: "progress",
         summary: "Added src/memory/memory-compactor.ts",
+        details: "Also touched src\\memory\\context-layer.ts",
         createdAt: 1_000
       });
       store.remember({
@@ -58,6 +59,7 @@ describe("memory compactor", () => {
       expect(result.scratchpadEvents).toBe(3);
       expect(result.archive.summary).toContain("Key outcomes");
       expect(result.archive.relevantFiles).toContain("src/memory/memory-compactor.ts");
+      expect(result.archive.relevantFiles).toContain("src/memory/context-layer.ts");
       expect(store.getActiveSession(tempDir)).toBeNull();
       expect(store.getRelevantLedger(tempDir).map((entry) => entry.category)).toEqual([
         "blocker",

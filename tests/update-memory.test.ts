@@ -108,6 +108,15 @@ describe("project memory updates", () => {
     await expect(runInfimiumUpdateTool({ action: "stop", project_path: project, note: "silently lost?" })).rejects.toThrow("refresh");
   });
 
+  it("sanitizes checkpoint limits and explains interval units", async () => {
+    await updateMemory({ projectPath: project, note: "Checkpoint" }, store);
+    expect(store.getMemoryCheckpoints(project, Number.NaN)).toHaveLength(1);
+    expect(store.getMemoryCheckpoints(project, 0)).toHaveLength(1);
+    expect(() => store.configureMemoryUpdates(project, true, 0)).toThrow(
+      "between 10 seconds and 24 hours"
+    );
+  });
+
   it("runs the built CLI alias and records a failure when an enabled project disappears", async () => {
     const result = spawnSync(process.execPath, ["dist/src/index.js", "infimium_update", "refresh", "--project", project, "--note", "CLI checkpoint"], {
       encoding: "utf8", env: { ...process.env, INFIMIUM_DATA_DIR: join(root, "data"), INFIMIUM_TELEMETRY: "false" }
