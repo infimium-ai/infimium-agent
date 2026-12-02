@@ -7,12 +7,12 @@
     "url": "https://github.com/infimium-ai/infimium-agent",
     "source": "github"
   },
-  "version": "0.5.12",
+  "version": "0.5.13",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "infimium",
-      "version": "0.5.12",
+      "version": "0.5.13",
       "transport": {
         "type": "stdio"
       },
