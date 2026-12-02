@@ -155,6 +155,7 @@ Restart your client. Your agent can now invoke Infimium tools natively:
 - *"Use Infimium `semantic_code_search` to find authentication logic."*
 - *"Use Infimium `dep_graph` to inspect callers of processPayment."*
 - *"Use Infimium `infimium_update` to record progress."*
+- *"Use Infimium `infimium_issue` to raise a bug report, feature request, or feedback item."*
 
 ---
 
@@ -198,6 +199,33 @@ infimium update refresh --note "Updated router" --file src/router.ts --file src/
 # Inspect update configuration and status
 infimium update status
 ```
+
+---
+
+## Raising Issues, Features & Feedback (`infimium_issue`)
+
+Whenever you hit a bug, want a new feature, or have feedback while working in your IDE, ask your AI agent to raise it directly using the `infimium_issue` MCP tool — or run the CLI command:
+
+- **Via AI Agent (MCP):**
+  - *"Raise an Infimium feature request using `infimium_issue`: support Swift AST indexing."*
+  - *"Use `infimium_issue` to report a bug: `infimium doctor` misses custom Ollama port."*
+
+- **Via CLI:**
+  ```bash
+  # Raise a bug, feature request, enhancement, question, docs, or feedback item
+  infimium issue --category feature --title "Add Swift grammar support" --description "Support Swift symbol extraction."
+
+  # Quick positional description or dry run preview
+  infimium issue --dry-run "dep_graph misses dynamic imports in ESM files"
+
+  # List locally staged or submitted issues
+  infimium issue list --limit 10
+  ```
+
+- **How it works:**
+  - Automatically attaches non-sensitive runtime diagnostics (`Infimium` version, `Node.js` version, OS/arch — no code, paths, or secrets). Can be disabled with `include_diagnostics: false` or `--no-diagnostics`.
+  - Submits directly to GitHub (`infimium-ai/infimium-agent` by default, or `INFIMIUM_ISSUE_REPO`) when `INFIMIUM_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, or authenticated `gh` CLI (`gh auth login`) is present.
+  - Always saves a local record under `~/.infimium/data/issues/` and returns a pre-filled `newIssueUrl` fallback if offline or unauthenticated.
 
 ---
 
@@ -265,6 +293,7 @@ Navigate to **Token Economics** to see actual token differentials calculated acr
 | `index` | `infimium index [--verbose]` | Scans and indexes the repository or multi-project workspace. |
 | `watch` | `infimium watch` | Continuous file indexer daemon. |
 | `update` | `infimium update [refresh\|start\|stop\|status]` | Records memory checkpoints or runs periodic auto-updates. |
+| `issue` | `infimium issue [--title <t>] [--category <c>] "<description>"` | Raises a bug report, feature request, or feedback item on GitHub (or stages locally). |
 | `remember` | `infimium remember "<note>" [--type <t>] [--task <t>]` | Adds a progress note, decision, or milestone to memory. |
 | `resume` | `infimium resume` | Displays active task, last update time, and scratchpad events. |
 | `memory` | `infimium memory [complete\|search\|ledger]` | Compacts sessions, searches ledger, or inspects durable rules. |
@@ -282,13 +311,14 @@ Navigate to **Token Economics** to see actual token differentials calculated acr
 
 ## MCP Tools Reference
 
-When Infimium runs as an MCP server (`infimium serve`), it provides these 12 tools to AI agents:
+When Infimium runs as an MCP server (`infimium serve`), it provides these 13 tools to AI agents:
 
 | MCP Tool | Primary Use Case | Key Arguments |
 | :--- | :--- | :--- |
 | `hello_infimium` | Confirms MCP server connectivity and status. | None |
 | `get_context` | Retrieves repository context, active memory, and handoff graph. | `refresh` (boolean), `project_path` (string) |
 | `infimium_update` | Refreshes episodic memory, logs notes, or configures auto-updates. | `action` (`refresh`\|`start`\|`stop`\|`status`), `note`, `task`, `handoff`, `files` |
+| `infimium_issue` | Raises any user-defined issue, bug report, feature request, or feedback item through the AI agent. | `title`, `description`, `category` (`bug`\|`feature`\|`enhancement`\|`question`\|`feedback`\|`docs`\|`other`), `severity`, `dry_run`, `action` (`create`\|`list`) |
 | `semantic_code_search` | Finds code symbols by natural language meaning. | `query` (string), `limit` (number) |
 | `expand_symbol` | Fetches full source implementation for a given symbol. | `symbol_name` (string), `file_path` (string) |
 | `dep_graph` | Inspects callers, callees, imports, and API routes. | `symbol_name` (string) |

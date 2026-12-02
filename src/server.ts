@@ -21,6 +21,12 @@ import { trackFirstToolCall, trackTelemetry, trackToolCall } from "./telemetry.j
 import { runDepGraph } from "./tools/dep-graph.js";
 import { expandSymbol } from "./tools/expand-symbol.js";
 import { runFetchUrl } from "./tools/fetch-url.js";
+import {
+  INFIMIUM_ISSUE_CATEGORIES,
+  INFIMIUM_ISSUE_SEVERITIES,
+  runInfimiumIssueTool,
+  type InfimiumIssueArgs
+} from "./tools/infimium-issue.js";
 import { DEFAULT_OLLAMA_HOST, runQueryLocalDocs } from "./tools/query-local-docs.js";
 import { runSemanticCodeSearch } from "./tools/semantic-code-search.js";
 import { formatShellResult, runShell } from "./tools/shell.js";
@@ -388,6 +394,49 @@ const toolDefinitions = [
       },
       additionalProperties: false
     }
+  },
+  {
+    name: "infimium_issue",
+    description:
+      "Raise any user-defined issue, bug report, feature request, enhancement, question, or feedback directly through the AI agent. Stages locally, attaches safe non-sensitive version/OS diagnostics, generates a pre-filled GitHub issue URL, and submits directly to GitHub when credentials or gh CLI auth are available (or list staged issues with action=list).",
+    schema: z.object({
+      action: z.enum(["create", "list"]).default("create"),
+      title: z.string().trim().min(1).max(200).optional(),
+      description: z.string().trim().min(1).max(10000).optional(),
+      category: z.enum(INFIMIUM_ISSUE_CATEGORIES).default("bug").optional(),
+      severity: z.enum(INFIMIUM_ISSUE_SEVERITIES).optional(),
+      steps_to_reproduce: z.string().trim().min(1).max(4000).optional(),
+      expected_behavior: z.string().trim().min(1).max(2000).optional(),
+      actual_behavior: z.string().trim().min(1).max(2000).optional(),
+      labels: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+      repository: z.string().trim().min(3).max(120).optional(),
+      include_diagnostics: z.boolean().default(true).optional(),
+      dry_run: z.boolean().default(false).optional(),
+      limit: z.number().int().positive().max(50).default(10).optional()
+    }),
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["create", "list"], default: "create" },
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        description: { type: "string", minLength: 1, maxLength: 10000 },
+        category: {
+          type: "string",
+          enum: [...INFIMIUM_ISSUE_CATEGORIES],
+          default: "bug"
+        },
+        severity: { type: "string", enum: [...INFIMIUM_ISSUE_SEVERITIES] },
+        steps_to_reproduce: { type: "string", minLength: 1, maxLength: 4000 },
+        expected_behavior: { type: "string", minLength: 1, maxLength: 2000 },
+        actual_behavior: { type: "string", minLength: 1, maxLength: 2000 },
+        labels: { type: "array", items: { type: "string", minLength: 1, maxLength: 50 }, maxItems: 10 },
+        repository: { type: "string", minLength: 3, maxLength: 120 },
+        include_diagnostics: { type: "boolean", default: true },
+        dry_run: { type: "boolean", default: false },
+        limit: { type: "integer", minimum: 1, maximum: 50, default: 10 }
+      },
+      additionalProperties: false
+    }
   }
 ] satisfies ToolDefinition[];
 
@@ -555,7 +604,7 @@ export function createServer(): Server {
   const server = new Server(
     {
       name: "infimium",
-      version: "0.5.10"
+      version: "0.5.13"
     },
     {
       capabilities: {
@@ -589,6 +638,10 @@ export function createServer(): Server {
 
     if (tool.name === "infimium_update") {
       return textResponse(await runInfimiumUpdateTool(parsedArgs as InfimiumUpdateArgs));
+    }
+
+    if (tool.name === "infimium_issue") {
+      return textResponse(await runInfimiumIssueTool(parsedArgs as InfimiumIssueArgs));
     }
 
     if (tool.name === "web_search") {

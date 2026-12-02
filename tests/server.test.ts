@@ -18,6 +18,7 @@ import { createProjectId } from "../src/memory/project-overview.js";
 
 const expectedToolNames = [
   "infimium_update",
+  "infimium_issue",
   "hello_infimium",
   "web_search",
   "fetch_url",
@@ -43,6 +44,12 @@ const validToolInputs: Record<
   Record<string, unknown>
 > = {
   infimium_update: { action: "status" },
+  infimium_issue: {
+    title: "MCP server tool smoke check",
+    description: "Verify infimium_issue executes in dry_run mode.",
+    category: "feedback",
+    dry_run: true
+  },
   hello_infimium: {},
   web_search: { query: "infimium", max_results: 1 },
   fetch_url: { url: "data:text/html,<main>Hello from Infimium</main>", extract: "markdown" },
@@ -151,6 +158,28 @@ describe("Infimium MCP server", () => {
       expect(result.isError).not.toBe(true);
       expect(JSON.stringify(result.content)).toContain(`enabled: ${action !== "stop"}`);
     }
+  });
+
+  it("raises and lists dry-run issues through infimium_issue MCP tool", async () => {
+    const created = CallToolResultSchema.parse(await client.callTool({
+      name: "infimium_issue",
+      arguments: {
+        title: "Add Swift grammar support",
+        description: "Users on iOS projects want Swift symbol indexing.",
+        category: "feature",
+        dry_run: true
+      }
+    }));
+    expect(created.isError).not.toBe(true);
+    expect(JSON.stringify(created.content)).toContain("status: dry_run");
+    expect(JSON.stringify(created.content)).toContain("issues/new?");
+
+    const listed = CallToolResultSchema.parse(await client.callTool({
+      name: "infimium_issue",
+      arguments: { action: "list", limit: 5 }
+    }));
+    expect(listed.isError).not.toBe(true);
+    expect(JSON.stringify(listed.content)).toContain("Add Swift grammar support");
   });
 });
 
