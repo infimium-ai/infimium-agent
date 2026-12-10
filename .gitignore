@@ -13,3 +13,12 @@ infimium-agent/
 # Local-only private notes should live outside the repo or in .infimium-private/
 .infimium-private/
 *.local.md
+
+# RDT Go binary, runtime data, and generated UI assets
+rdt/bin/
+rdt/data/
+!rdt/dist/
+rdt/dist/*
+!rdt/dist/.gitkeep
+*.db-wal
+*.db-shm
