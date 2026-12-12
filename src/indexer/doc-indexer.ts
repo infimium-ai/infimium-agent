@@ -22,6 +22,7 @@ import { splitText } from "./text-splitter.js";
 
 const COLLECTION_NAME = "infimium_docs";
 const OLLAMA_EMBEDDING_MODEL = "nomic-embed-text";
+const OLLAMA_TIMEOUT_MS = 30_000;
 const DOC_INDEX_SCHEMA_VERSION = 3;
 const SQLITE_DB_PATH = dataPath("infimium_docs.db");
 const SUPPORTED_EXTENSIONS = new Set([".md", ".txt", ".pdf", ".html"]);
@@ -270,7 +271,8 @@ export class DocIndexer {
       body: JSON.stringify({
         model: OLLAMA_EMBEDDING_MODEL,
         prompt: chunkText
-      })
+      }),
+      signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS)
     });
 
     if (!response.ok) {

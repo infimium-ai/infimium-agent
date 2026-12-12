@@ -32,11 +32,13 @@ export class FetchUrlTool {
       const response = await fetch(parsedUrl, { signal: controller.signal });
 
       if (response.status < 200 || response.status >= 300) {
+        await discardResponseBody(response);
         return `Failed to fetch ${url}: HTTP ${response.status}`;
       }
 
       const contentType = response.headers.get("content-type") ?? "unknown";
       if (!contentType.toLowerCase().includes("text/html")) {
+        await discardResponseBody(response);
         return `URL returned ${contentType}, not HTML: ${url}`;
       }
 
@@ -96,6 +98,7 @@ async function readLimitedResponseText(
   const contentLength = response.headers.get("content-length");
   const declaredBytes = contentLength ? Number(contentLength) : Number.NaN;
   if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+    await discardResponseBody(response);
     return null;
   }
 
@@ -117,7 +120,7 @@ async function readLimitedResponseText(
 
       totalBytes += value.byteLength;
       if (totalBytes > maxBytes) {
-        await reader.cancel();
+        await reader.cancel().catch(() => undefined);
         return null;
       }
 
@@ -128,6 +131,18 @@ async function readLimitedResponseText(
   }
 
   return text + decoder.decode();
+}
+
+async function discardResponseBody(response: Response): Promise<void> {
+  if (!response.body) {
+    return;
+  }
+
+  try {
+    await response.body.cancel();
+  } catch {
+    // The body may already be closed or locked; nothing left to release.
+  }
 }
 
 function truncateOutput(content: string, url: string): string {

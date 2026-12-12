@@ -133,7 +133,7 @@ describe("memory compactor", () => {
               confidence: 0.9
             }],
             unresolvedBlockers: ["Invented deployment blocker"],
-            relevantFiles: ["src/memory/context-layer.ts", "src/invented.ts"]
+            relevantFiles: ["src\\memory\\context-layer.ts", "src/invented.ts"]
           })
         })
       });

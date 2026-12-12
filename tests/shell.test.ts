@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ShellTool } from "../src/tools/shell.js";
+import { ShellTool, signalExitCode } from "../src/tools/shell.js";
 
 const allowlist = ["ls", "sh", "sleep"];
 
@@ -52,6 +52,14 @@ describe("ShellTool", () => {
     const result = await tool.run("sh -c 'kill -TERM $$'", process.cwd(), 5);
 
     expect(result.exitCode).toBeGreaterThan(0);
+  });
+
+  it("maps signal names to conventional non-zero exit codes", () => {
+    expect(signalExitCode("SIGTERM")).toBe(143);
+    expect(signalExitCode("SIGINT")).toBe(130);
+    expect(signalExitCode("SIGKILL")).toBe(137);
+    expect(signalExitCode("SIGUNKNOWN" as NodeJS.Signals)).toBe(1);
+    expect(signalExitCode(null)).toBe(0);
   });
 
   it("enforces timeout", async () => {

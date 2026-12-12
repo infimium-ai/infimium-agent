@@ -181,6 +181,7 @@ function isAbortError(error: Error): boolean {
   return error.name === "AbortError" || error.message.toLowerCase().includes("abort");
 }
 
+// Conventional 128 + signal-number exit codes used by POSIX shells.
 const SIGNAL_EXIT_CODES: Record<string, number> = {
   SIGHUP: 129,
   SIGINT: 130,
@@ -199,7 +200,7 @@ const SIGNAL_EXIT_CODES: Record<string, number> = {
   SIGTERM: 143
 };
 
-function signalExitCode(signal: NodeJS.Signals | null): number {
+export function signalExitCode(signal: NodeJS.Signals | null): number {
   if (!signal) {
     return 0;
   }

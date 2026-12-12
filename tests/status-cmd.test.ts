@@ -137,7 +137,7 @@ describe("status command", () => {
     expect(chromaCount).toHaveBeenCalledOnce();
   });
 
-  it("scopes counts to the project path on Windows paths and ignores wildcard siblings", async () => {
+  it("scopes counts to the project path and ignores wildcard siblings", async () => {
     const docsDbPath = join(tempDir, "scoped-docs.db");
     const codeDbPath = join(tempDir, "scoped-code.db");
     const graphDbPath = join(tempDir, "scoped-graph.db");

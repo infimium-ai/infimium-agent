@@ -74,6 +74,43 @@ describe("project memory", () => {
     }
   });
 
+  it("normalizes absolute project paths without colliding or rewriting relative paths", () => {
+    const initial = new ProjectMemoryStore(dbPath);
+    initial.close();
+
+    const rawDb = new Database(dbPath);
+    try {
+      const insert = rawDb.prepare(
+        "INSERT INTO project_state (project_path, updated_at) VALUES (?, ?)"
+      );
+      insert.run(tempDir, 1);
+      insert.run(`${tempDir}/`, 2);
+      insert.run("legacy-relative-project", 3);
+    } finally {
+      rawDb.close();
+    }
+
+    // Reopening runs the migration. The trailing-slash spelling resolves to
+    // the existing canonical row, so it must be skipped instead of throwing a
+    // primary-key error, and the relative row must be left untouched.
+    const reopened = new ProjectMemoryStore(dbPath);
+    reopened.close();
+
+    const verify = new Database(dbPath, { readonly: true });
+    try {
+      const rows = verify
+        .prepare("SELECT project_path FROM project_state ORDER BY rowid")
+        .all() as Array<{ project_path: string }>;
+      expect(rows.map((row) => row.project_path)).toEqual([
+        tempDir,
+        `${tempDir}/`,
+        "legacy-relative-project"
+      ]);
+    } finally {
+      verify.close();
+    }
+  });
+
   it("tracks the active project from memory and context snapshots", () => {
     const store = new ProjectMemoryStore(dbPath);
     try {

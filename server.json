@@ -26,7 +26,7 @@
         },
         {
           "name": "SEARCH_PROVIDER",
-          "description": "Search provider. Use tinyfish for the current web_search implementation.",
+          "description": "Search provider for web_search: tinyfish (default) or brave.",
           "format": "string",
           "isRequired": false,
           "isSecret": false

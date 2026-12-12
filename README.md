@@ -325,7 +325,7 @@ When Infimium runs as an MCP server (`infimium serve`), it provides these 13 too
 | `query_local_docs` | Searches Markdown, text, HTML, and PDF documentation. | `query` (string) |
 | `project_memory` | Manages active scratchpads, completes sessions, or queries ledger. | `action` (`resume`\|`remember`\|`complete`\|`search`\|`ledger`), `summary`, `task` |
 | `plan` | Generates a verified implementation plan for a task. | `task` (string), `dry_run` (boolean) |
-| `web_search` | Performs external web searches *(optional, requires Tinyfish API key)*. | `query` (string) |
+| `web_search` | Performs external web searches *(optional, requires a Tinyfish or Brave API key)*. | `query` (string) |
 | `fetch_url` | Converts web pages to clean Markdown context. | `url` (string) |
 | `shell` | Executes sandboxed, allowlisted terminal commands with timeouts. | `command` (string), `args` (array) |
 

@@ -39,6 +39,22 @@ describe("FetchUrlTool", () => {
     expect(output).toBe("Failed to fetch https://example.com/missing: HTTP 404");
   });
 
+  it("releases the response body when the request is rejected", async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValue({
+      headers: new Headers({ "content-type": "text/html" }),
+      status: 500,
+      body: { cancel }
+    } as unknown as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const output = await runFetchUrl("https://example.com/error");
+
+    expect(output).toBe("Failed to fetch https://example.com/error: HTTP 500");
+    expect(cancel).toHaveBeenCalledTimes(1);
+  });
+
   it("returns a timeout message when the request aborts", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     fetchMock.mockRejectedValue(new DOMException("The operation was aborted", "AbortError"));
@@ -50,6 +66,7 @@ describe("FetchUrlTool", () => {
   });
 
   it("rejects pages whose declared size exceeds the download cap", async () => {
+    const cancel = vi.fn().mockResolvedValue(undefined);
     const fetchMock = vi.fn<typeof fetch>();
     fetchMock.mockResolvedValue({
       headers: new Headers({
@@ -57,6 +74,7 @@ describe("FetchUrlTool", () => {
         "content-length": String(6 * 1024 * 1024)
       }),
       status: 200,
+      body: { cancel },
       text: async () => {
         throw new Error("body should not be read");
       }
@@ -66,6 +84,7 @@ describe("FetchUrlTool", () => {
     const output = await runFetchUrl("https://example.com/huge");
 
     expect(output).toBe("Failed to fetch https://example.com/huge: response body exceeds 5 MB");
+    expect(cancel).toHaveBeenCalledTimes(1);
   });
 
   it("stops streaming a body that grows past the download cap", async () => {

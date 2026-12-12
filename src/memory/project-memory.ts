@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
 
 import { dataPath } from "../paths.js";
 
@@ -1059,10 +1059,17 @@ export class ProjectMemoryStore {
       for (const row of rows) {
         const raw = readString(row.project_path);
         if (!raw) continue;
+        // Only canonicalize absolute paths. Resolving a legacy relative path
+        // would bind it to whatever directory the current command runs from,
+        // which could attach one project's memory to another.
+        if (!isAbsolute(raw)) continue;
         const resolved = resolve(raw);
         if (resolved !== raw) {
+          // project_path is a primary key or unique column in several tables.
+          // OR IGNORE keeps startup working when both spellings already exist
+          // instead of throwing a constraint error and bricking the store.
           this.db
-            .prepare(`UPDATE ${table} SET project_path = ? WHERE project_path = ?`)
+            .prepare(`UPDATE OR IGNORE ${table} SET project_path = ? WHERE project_path = ?`)
             .run(resolved, raw);
         }
       }
