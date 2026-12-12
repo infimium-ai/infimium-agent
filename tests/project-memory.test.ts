@@ -1,6 +1,6 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import Database from "better-sqlite3";
@@ -74,6 +74,43 @@ describe("project memory", () => {
     }
   });
 
+  it("normalizes absolute project paths without colliding or rewriting relative paths", () => {
+    const initial = new ProjectMemoryStore(dbPath);
+    initial.close();
+
+    const rawDb = new Database(dbPath);
+    try {
+      const insert = rawDb.prepare(
+        "INSERT INTO project_state (project_path, updated_at) VALUES (?, ?)"
+      );
+      insert.run(tempDir, 1);
+      insert.run(`${tempDir}/`, 2);
+      insert.run("legacy-relative-project", 3);
+    } finally {
+      rawDb.close();
+    }
+
+    // Reopening runs the migration. The trailing-slash spelling resolves to
+    // the existing canonical row, so it must be skipped instead of throwing a
+    // primary-key error, and the relative row must be left untouched.
+    const reopened = new ProjectMemoryStore(dbPath);
+    reopened.close();
+
+    const verify = new Database(dbPath, { readonly: true });
+    try {
+      const rows = verify
+        .prepare("SELECT project_path FROM project_state ORDER BY rowid")
+        .all() as Array<{ project_path: string }>;
+      expect(rows.map((row) => row.project_path)).toEqual([
+        tempDir,
+        `${tempDir}/`,
+        "legacy-relative-project"
+      ]);
+    } finally {
+      verify.close();
+    }
+  });
+
   it("tracks the active project from memory and context snapshots", () => {
     const store = new ProjectMemoryStore(dbPath);
     try {
@@ -83,7 +120,7 @@ describe("project memory", () => {
         createdAt: 1_000
       });
 
-      expect(store.getActiveProjectPath()).toBe("/repo-a");
+      expect(store.getActiveProjectPath()).toBe(resolve("/repo-a"));
 
       store.saveContextSnapshot({
         projectPath: "/repo-b",
@@ -93,8 +130,8 @@ describe("project memory", () => {
         updatedAt: 2_000
       });
 
-      expect(store.getActiveProjectPath()).toBe("/repo-b");
-      expect(store.getKnownProjectPaths()).toEqual(["/repo-a", "/repo-b"]);
+      expect(store.getActiveProjectPath()).toBe(resolve("/repo-b"));
+      expect(store.getKnownProjectPaths()).toEqual([resolve("/repo-a"), resolve("/repo-b")]);
       expect(store.getWatchedProjectCount()).toBe(2);
     } finally {
       store.close();
@@ -295,11 +332,11 @@ describe("project memory", () => {
 
       const db = new Database(dbPath, { readonly: true });
       const eventCount = db.prepare(
-        "SELECT COUNT(*) AS count FROM project_changes WHERE project_path = '/repo'"
-      ).get() as { count: number };
+        "SELECT COUNT(*) AS count FROM project_changes WHERE project_path = ?"
+      ).get(resolve("/repo")) as { count: number };
       const snapshotCount = db.prepare(
-        "SELECT COUNT(*) AS count FROM context_snapshot_history WHERE project_path = '/repo'"
-      ).get() as { count: number };
+        "SELECT COUNT(*) AS count FROM context_snapshot_history WHERE project_path = ?"
+      ).get(resolve("/repo")) as { count: number };
       db.close();
 
       expect(eventCount.count).toBe(500);

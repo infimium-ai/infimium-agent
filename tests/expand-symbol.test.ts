@@ -51,7 +51,7 @@ describe("expand_symbol", () => {
       sqlitePath
     });
 
-    expect(result).toContain("src/calc.ts:1-3");
+    expect(result).toContain(join("src", "calc.ts") + ":1-3");
     expect(result).toContain("return value * 1.05");
   });
 

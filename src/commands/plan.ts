@@ -10,6 +10,7 @@ import { CodeSearchTool, type CodeResult } from "../tools/semantic-code-search.j
 const DEFAULT_PLAN_MODEL = "llama3.1";
 const DEFAULT_TOP_K = 5;
 const MAX_CONTEXT_CHARS = 12_000;
+const OLLAMA_TIMEOUT_MS = 60_000;
 
 type PlanCliArgs = {
   task: string;
@@ -398,7 +399,7 @@ function formatPathList(paths: string[], codebasePath: string): string {
 
 function displayPath(filePath: string, codebasePath: string): string {
   const relativePath = relative(codebasePath, filePath);
-  return relativePath && !relativePath.startsWith("..") ? relativePath : filePath;
+  return relativePath && !(relativePath === ".." || relativePath.startsWith("../") || relativePath.startsWith("..\\")) ? relativePath : filePath;
 }
 
 function collapseWhitespace(text: string): string {
@@ -441,7 +442,7 @@ function normalizeBaseUrl(value: string): string {
   return withProtocol.replace(/\/+$/, "");
 }
 
-class OllamaPlanClient implements PlanLlmClient {
+export class OllamaPlanClient implements PlanLlmClient {
   async generate(prompt: string, model: string, ollamaHost: string): Promise<string> {
     const response = await fetch(`${ollamaHost}/api/generate`, {
       method: "POST",
@@ -450,7 +451,8 @@ class OllamaPlanClient implements PlanLlmClient {
         model,
         prompt,
         stream: false
-      })
+      }),
+      signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS)
     });
 
     if (!response.ok) {

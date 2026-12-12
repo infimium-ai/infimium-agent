@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 
 export const WORKSPACE_FILE_NAME = "infimium.workspace.json";
 
@@ -128,7 +128,12 @@ export function createProjectSlug(value: string): string {
 
 export function isPathWithin(filePath: string, rootPath: string): boolean {
   const relativePath = relative(resolve(rootPath), resolve(filePath));
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith(`..${sep}`) &&
+      !isAbsolute(relativePath))
+  );
 }
 
 function parseProject(value: unknown, index: number, rootPath: string): WorkspaceProject {

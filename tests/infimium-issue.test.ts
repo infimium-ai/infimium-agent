@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -210,9 +210,14 @@ describe("infimium_issue tool", () => {
   });
 
   it("still returns staged URL if local issue directory is read-only", async () => {
-    const issuesDir = createTempIssuesDir();
-    tempDirs.push(issuesDir);
-    chmodSync(issuesDir, 0o555);
+    const baseDir = createTempIssuesDir();
+    tempDirs.push(baseDir);
+    // POSIX permission bits do not make a directory unwritable on Windows, so
+    // block the path with a regular file instead: mkdir() then fails
+    // deterministically (ENOTDIR) on every platform.
+    const blocker = join(baseDir, "not-a-directory");
+    writeFileSync(blocker, "blocked", "utf8");
+    const issuesDir = join(blocker, "issues");
 
     const raw = await runInfimiumIssueTool(
       {

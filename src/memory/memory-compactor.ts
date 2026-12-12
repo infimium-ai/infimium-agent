@@ -1,4 +1,4 @@
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 import { z } from "zod";
 
@@ -12,6 +12,7 @@ import {
 
 const DEFAULT_MEMORY_MODEL = "llama3.1";
 const MAX_PROMPT_CHARS = 24_000;
+const OLLAMA_COMPACTION_TIMEOUT_MS = 60_000;
 const OLLAMA_COMPACTION_FORMAT = {
   type: "object",
   additionalProperties: false,
@@ -198,7 +199,8 @@ async function generateWithOllama(input: {
       prompt,
       stream: false,
       format: OLLAMA_COMPACTION_FORMAT
-    })
+    }),
+    signal: AbortSignal.timeout(OLLAMA_COMPACTION_TIMEOUT_MS)
   });
   if (!response.ok) return null;
   const body = (await response.json()) as OllamaGenerateResponse;
@@ -255,7 +257,9 @@ function normalizeModelCompaction(
     unresolvedBlockers: blockerEvents.length > 0
       ? generated.unresolvedBlockers.filter((blocker) => hasGroundingOverlap(blocker, eventText))
       : [],
-    relevantFiles: generated.relevantFiles.filter((filePath) => mentionedFiles.has(filePath))
+    relevantFiles: generated.relevantFiles
+      .map((filePath) => filePath.split("\\").join("/"))
+      .filter((filePath) => mentionedFiles.has(filePath))
   });
 }
 
@@ -266,15 +270,17 @@ function hasGroundingOverlap(value: string, source: string): boolean {
 
 function extractFilePaths(projectPath: string, events: MemoryScratchpadEvent[]): string[] {
   const paths = new Set<string>();
-  const pathPattern = /(?:^|[\s`'"(])((?:src|lib|app|api|services|packages|tests?|docs|supabase)\/[\w@+.,/ -]+\.[a-z0-9]+)(?=$|[\s`'"),:])/gi;
+  const pathPattern = /(?:^|[\s`'"(])((?:src|lib|app|api|services|packages|tests?|docs|supabase)[\\/][\w@+.,/\\ -]+\.[a-z0-9]+)(?=$|[\s`'"),:])/gi;
   for (const event of events) {
-    const text = `${event.summary} ${event.details ?? ""}`;
+    for (const text of [event.summary, event.details ?? ""]) {
     for (const match of text.matchAll(pathPattern)) {
       const value = match[1]?.trim();
       if (!value) continue;
-      const absolute = resolve(projectPath, value);
-      const display = relative(projectPath, absolute);
-      if (display && !display.startsWith("..")) paths.add(display);
+      const portablePath = value.split("\\").join("/");
+      const absolute = resolve(projectPath, portablePath);
+      const display = relative(projectPath, absolute).split(sep).join("/");
+      if (display && display !== ".." && !display.startsWith("../")) paths.add(display);
+    }
     }
   }
   return [...paths];

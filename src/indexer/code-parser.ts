@@ -39,7 +39,7 @@ export type CodeSymbol = {
 
 type SymbolType = CodeSymbol["type"];
 
-const JS_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs"]);
+const JS_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".gs"]);
 const TS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const PY_EXTENSIONS = new Set([".py"]);
 const DART_EXTENSIONS = new Set([".dart"]);

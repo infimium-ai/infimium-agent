@@ -32,6 +32,7 @@ describe("memory compactor", () => {
         currentTask: "Build memory compaction",
         eventType: "progress",
         summary: "Added src/memory/memory-compactor.ts",
+        details: "Also touched src\\memory\\context-layer.ts",
         createdAt: 1_000
       });
       store.remember({
@@ -58,6 +59,7 @@ describe("memory compactor", () => {
       expect(result.scratchpadEvents).toBe(3);
       expect(result.archive.summary).toContain("Key outcomes");
       expect(result.archive.relevantFiles).toContain("src/memory/memory-compactor.ts");
+      expect(result.archive.relevantFiles).toContain("src/memory/context-layer.ts");
       expect(store.getActiveSession(tempDir)).toBeNull();
       expect(store.getRelevantLedger(tempDir).map((entry) => entry.category)).toEqual([
         "blocker",
@@ -131,7 +133,7 @@ describe("memory compactor", () => {
               confidence: 0.9
             }],
             unresolvedBlockers: ["Invented deployment blocker"],
-            relevantFiles: ["src/memory/context-layer.ts", "src/invented.ts"]
+            relevantFiles: ["src\\memory\\context-layer.ts", "src/invented.ts"]
           })
         })
       });
@@ -142,6 +144,7 @@ describe("memory compactor", () => {
       const requestBody = JSON.parse(String(request.body)) as { format?: unknown };
 
       expect(requestBody.format).toMatchObject({ type: "object" });
+      expect(request.signal).toBeInstanceOf(AbortSignal);
       expect(result.archive.milestone).toBe("Validate model compaction");
       expect(result.archive.summary).not.toContain("unresolved");
       expect(result.archive.unresolvedBlockers).toEqual([]);

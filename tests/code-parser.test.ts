@@ -41,6 +41,18 @@ describe("CodeParser", () => {
     expect(parser.parseFile(join(fixturesPath, "sample.json"))).toEqual([]);
   });
 
+  it("parses Google Apps Script (.gs) files as JavaScript", () => {
+    const symbols = parser.parseFile(join(fixturesPath, "sample.gs"));
+
+    expect(symbols.map((symbol) => [symbol.name, symbol.type])).toEqual([
+      ["onOpen", "function"],
+      ["doGet", "function"],
+      ["handler", "arrow_function"],
+      ["GasService", "class"]
+    ]);
+    expect(symbols.every((symbol) => symbol.language === "javascript")).toBe(true);
+  });
+
   it("extracts Dart functions, classes, constructors, and methods", () => {
     const symbols = parser.parseFile(join(fixturesPath, "sample.dart"));
 

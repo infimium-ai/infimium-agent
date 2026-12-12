@@ -13,6 +13,8 @@ import {
 const COLLECTION_NAME = "infimium_code";
 const OLLAMA_EMBEDDING_MODEL = "nomic-embed-text";
 const SKELETON_LENGTH = 300;
+const MAX_TOP_K = 50;
+const OLLAMA_TIMEOUT_MS = 30_000;
 
 export type CodeResult = {
   name: string;
@@ -125,9 +127,14 @@ export class CodeSearchTool {
     if (!codebasePath) {
       throw new CodeSearchNotConfiguredError();
     }
+    if (!Number.isFinite(topK) || topK < 1) {
+      topK = 5;
+    }
+    topK = Math.min(MAX_TOP_K, Math.max(1, Math.trunc(topK)));
 
     try {
       const collection = await this.getCollection();
+      await this.assertCollectionHasDocuments(collection);
       const queryEmbedding = await this.embedQueryWithRetry(query);
       return this.queryCollection(collection, queryEmbedding, language, topK, codebasePath);
     } catch (error: unknown) {
@@ -173,6 +180,31 @@ export class CodeSearchTool {
     }
   }
 
+  /**
+   * Check the index before calling Ollama. Embedding first made an empty index
+   * look like an outage when Ollama was not running, and it wasted an embedding
+   * round-trip on every search against an unindexed project.
+   */
+  private async assertCollectionHasDocuments(collection: CollectionLike): Promise<void> {
+    try {
+      if ((await collection.count()) === 0) {
+        throw new CodeSearchEmptyError();
+      }
+    } catch (error: unknown) {
+      if (error instanceof CodeSearchEmptyError) {
+        throw error;
+      }
+
+      if (isTransientError(error)) {
+        throw new CodeSearchUnavailableError();
+      }
+
+      throw new CodeSearchUnavailableError(
+        error instanceof Error ? error.message : "Vector store query error"
+      );
+    }
+  }
+
   private async queryCollection(
     collection: CollectionLike,
     queryEmbedding: number[],
@@ -181,11 +213,6 @@ export class CodeSearchTool {
     projectPath: string
   ): Promise<CodeResult[]> {
     try {
-      const count = await collection.count();
-      if (count === 0) {
-        throw new CodeSearchEmptyError();
-      }
-
       const queryArgs: QueryArgs = {
         queryEmbeddings: [queryEmbedding],
         nResults: topK,
@@ -232,7 +259,8 @@ export class CodeSearchTool {
       body: JSON.stringify({
         model: OLLAMA_EMBEDDING_MODEL,
         prompt: query
-      })
+      }),
+      signal: AbortSignal.timeout(OLLAMA_TIMEOUT_MS)
     });
 
     if (!response.ok) {

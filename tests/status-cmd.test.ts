@@ -22,6 +22,22 @@ function createDb(dbPath: string, sql: string): void {
   }
 }
 
+function insertRows(
+  dbPath: string,
+  sql: string,
+  rows: Array<Array<string | number>>
+): void {
+  const db = new DatabaseSync(dbPath);
+  try {
+    const statement = db.prepare(sql);
+    for (const row of rows) {
+      statement.run(...row);
+    }
+  } finally {
+    db.close();
+  }
+}
+
 describe("status command", () => {
   let tempDir: string;
 
@@ -119,6 +135,77 @@ describe("status command", () => {
       lastIndexedAt
     });
     expect(chromaCount).toHaveBeenCalledOnce();
+  });
+
+  it("scopes counts to the project path and ignores wildcard siblings", async () => {
+    const docsDbPath = join(tempDir, "scoped-docs.db");
+    const codeDbPath = join(tempDir, "scoped-code.db");
+    const graphDbPath = join(tempDir, "scoped-graph.db");
+    const projectPath = join(tempDir, "my_project");
+    const siblingPath = join(tempDir, "myXproject");
+    const projectFile = join(projectPath, "src", "a.ts");
+    const projectDoc = join(projectPath, "README.md");
+    const siblingFile = join(siblingPath, "src", "b.ts");
+
+    createDb(
+      docsDbPath,
+      "CREATE TABLE indexed_docs (file_path TEXT PRIMARY KEY, indexed_at INTEGER, mtime INTEGER, chunk_count INTEGER)"
+    );
+    insertRows(docsDbPath, "INSERT INTO indexed_docs VALUES (?, ?, ?, ?)", [
+      [projectDoc, 1, 1, 3],
+      [siblingFile, 1, 1, 4]
+    ]);
+
+    createDb(
+      codeDbPath,
+      "CREATE TABLE indexed_code_files (file_path TEXT PRIMARY KEY, content_hash TEXT, indexed_at INTEGER, symbol_count INTEGER)"
+    );
+    insertRows(codeDbPath, "INSERT INTO indexed_code_files VALUES (?, ?, ?, ?)", [
+      [projectFile, "one", 100, 5],
+      [siblingFile, "two", 200, 7]
+    ]);
+
+    createDb(
+      graphDbPath,
+      `CREATE TABLE file_imports (source_file TEXT, imported_file TEXT);
+       CREATE TABLE symbol_calls (caller_file TEXT, callee_symbol TEXT);
+       CREATE TABLE http_routes (method TEXT, route_path TEXT, file_path TEXT);
+       CREATE TABLE project_changes (project_path TEXT)`
+    );
+    insertRows(graphDbPath, "INSERT INTO file_imports VALUES (?, ?)", [
+      [projectFile, "dep"],
+      [siblingFile, "dep"]
+    ]);
+    insertRows(graphDbPath, "INSERT INTO symbol_calls VALUES (?, ?)", [
+      [projectFile, "dep"],
+      [siblingFile, "dep"]
+    ]);
+    insertRows(graphDbPath, "INSERT INTO http_routes VALUES (?, ?, ?)", [
+      ["GET", "/", projectFile],
+      ["GET", "/", siblingFile]
+    ]);
+    insertRows(graphDbPath, "INSERT INTO project_changes VALUES (?)", [
+      [projectPath],
+      [siblingPath]
+    ]);
+
+    const status = await readInfimiumStatus({
+      docsDbPath,
+      codeDbPath,
+      graphDbPath,
+      projectPath,
+      vectorClient: { getCollection: vi.fn() }
+    });
+
+    expect(status).toMatchObject({
+      docsFiles: 1,
+      docsChunks: 3,
+      codeFiles: 1,
+      codeSymbols: 5,
+      importRelationships: 3,
+      watchedProjects: 2,
+      lastIndexedAt: 100
+    });
   });
 
   it("formats the status panel", () => {

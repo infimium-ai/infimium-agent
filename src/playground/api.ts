@@ -1390,7 +1390,9 @@ function projectRelativeFile(
   const relativePath = relative(canonicalProject, canonicalFile);
   if (
     relativePath === "" ||
-    relativePath.startsWith("..") ||
+    relativePath === ".." ||
+    relativePath.startsWith("../") ||
+    relativePath.startsWith("..\\") ||
     isAbsolute(relativePath)
   ) {
     return null;

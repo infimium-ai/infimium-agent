@@ -16,16 +16,17 @@ export type ExpandSymbolOptions = {
 
 export function expandSymbol(options: ExpandSymbolOptions): string {
   const rootPath = resolve(options.codebasePath);
+  const symbolName = options.symbolName.trim().replace(/\(\)$/, "");
   const sqlitePath = resolve(options.sqlitePath ?? dataPath("infimium.db"));
   if (!existsSync(sqlitePath)) {
-    return `Symbol not found: ${options.symbolName}. Run: infimium index`;
+    return `Symbol not found: ${symbolName}. Run: infimium index`;
   }
 
   const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
   const db = new DatabaseSync(sqlitePath, { readOnly: true });
   try {
     if (!tableExists(db, "symbol_locations")) {
-      return `Symbol not found: ${options.symbolName}. Run: infimium index`;
+      return `Symbol not found: ${symbolName}. Run: infimium index`;
     }
 
     const rows = db
@@ -33,7 +34,7 @@ export function expandSymbol(options: ExpandSymbolOptions): string {
         `SELECT file_path, line_start FROM symbol_locations
          WHERE symbol_name = ? ORDER BY file_path`
       )
-      .all(options.symbolName) as Array<{
+      .all(symbolName) as Array<{
         file_path?: unknown;
         line_start?: unknown;
       }>;
@@ -45,15 +46,19 @@ export function expandSymbol(options: ExpandSymbolOptions): string {
       return requestedPath ? resolve(row.file_path) === requestedPath : true;
     });
     if (typeof candidate?.file_path !== "string") {
-      return `Symbol not found: ${options.symbolName}`;
+      return `Symbol not found: ${symbolName}`;
     }
 
+    const candidateLineStart = typeof candidate.line_start === "number" ? candidate.line_start : null;
     const parser = new CodeParser();
     const symbol = parser
       .parseFile(candidate.file_path)
-      .find((item) => item.name === options.symbolName);
+      .find((item) =>
+        item.name === symbolName &&
+        (candidateLineStart === null || item.lineStart === candidateLineStart)
+      );
     if (!symbol) {
-      return `Symbol not found: ${options.symbolName}`;
+      return `Symbol not found: ${symbolName}`;
     }
 
     const displayPath = relative(rootPath, symbol.filePath) || symbol.filePath;
@@ -79,5 +84,11 @@ function tableExists(
 
 function isWithinRoot(filePath: string, rootPath: string): boolean {
   const relativePath = relative(rootPath, resolve(filePath));
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith("../") &&
+      !relativePath.startsWith("..\\") &&
+      !isAbsolute(relativePath))
+  );
 }

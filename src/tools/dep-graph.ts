@@ -327,7 +327,7 @@ function displayPath(filePath: string, codebasePath?: string | null): string {
   }
 
   const relativePath = relative(codebasePath, filePath);
-  if (relativePath && !relativePath.startsWith("..")) {
+  if (relativePath && !(relativePath === ".." || relativePath.startsWith("../") || relativePath.startsWith("..\\"))) {
     return relativePath;
   }
 

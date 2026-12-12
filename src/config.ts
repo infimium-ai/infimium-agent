@@ -5,7 +5,7 @@ import { loadConfigEnvironment } from "./env.js";
 
 export interface Config {
   searchApiKey: string;
-  searchProvider: "tinyfish" | "brave" | "serp";
+  searchProvider: "tinyfish" | "brave";
   localDocsPath: string | null;
   codebasePath: string | null;
   ollamaHost: string;
@@ -45,11 +45,7 @@ function readSearchProvider(env: NodeJS.ProcessEnv): Config["searchProvider"] {
     return "brave";
   }
 
-  if (value === "serp") {
-    return "serp";
-  }
-
-  throw new Error('Invalid SEARCH_PROVIDER. Expected "tinyfish", "brave", or "serp".');
+  throw new Error('Invalid SEARCH_PROVIDER. Expected "tinyfish" or "brave".');
 }
 
 function readOptionalPath(

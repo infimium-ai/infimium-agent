@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DepGraphBuilder } from "../src/indexer/dep-graph.js";
+import { DepGraphBuilder, resolveImport } from "../src/indexer/dep-graph.js";
 import { DepGraphTool, formatDepGraphResult } from "../src/tools/dep-graph.js";
 
 const fixturesPath = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "property");
@@ -50,8 +50,8 @@ describe("dep graph", () => {
     tool.close();
 
     expect(result.definedIn).toBe(calcFilePath);
-    expect(result.importedBy.some((filePath) => filePath.endsWith("api/routes/listing.ts"))).toBe(true);
-    expect(result.importedBy.some((filePath) => filePath.endsWith("utils/tax.ts"))).toBe(true);
+    expect(result.importedBy.some((filePath) => filePath.endsWith(join("api", "routes", "listing.ts")))).toBe(true);
+    expect(result.importedBy.some((filePath) => filePath.endsWith(join("utils", "tax.ts")))).toBe(true);
     expect(result.calledBy.map((call) => call.symbol)).toEqual(
       expect.arrayContaining(["getListingPrice", "estimatePropertyTax"])
     );
@@ -223,8 +223,66 @@ describe("dep graph", () => {
     const output = formatDepGraphResult(result, appRoot);
 
     expect(result.calls.map((call) => call.filePath)).toEqual([appMain]);
-    expect(output).toContain("lib/main.dart");
+    expect(output).toContain(join("lib", "main.dart"));
     expect(output).not.toContain(otherRoot);
     expect(output).not.toContain("/Users/");
+  });
+
+  it("rebuilds only the target root when its path contains SQL wildcard characters", async () => {
+    const wildcardRoot = join(tempDir, "100%_app");
+    const siblingRoot = join(tempDir, "100XYapp");
+    await mkdir(join(wildcardRoot, "src"), { recursive: true });
+    await mkdir(join(siblingRoot, "src"), { recursive: true });
+    const oldFile = join(wildcardRoot, "src", "old.ts");
+    const newFile = join(wildcardRoot, "src", "new.ts");
+    const siblingFile = join(siblingRoot, "src", "main.ts");
+    await writeFile(
+      oldFile,
+      "export function main() { return oldHelper(); }\nfunction oldHelper() {}\n",
+      "utf8"
+    );
+    await writeFile(
+      siblingFile,
+      "export function main() { return siblingHelper(); }\nfunction siblingHelper() {}\n",
+      "utf8"
+    );
+
+    const builder = new DepGraphBuilder(fakeClient(), sqlitePath);
+    await builder.buildGraph(wildcardRoot);
+    await builder.buildGraph(siblingRoot);
+    await rm(oldFile);
+    await writeFile(
+      newFile,
+      "export function main() { return newHelper(); }\nfunction newHelper() {}\n",
+      "utf8"
+    );
+    await builder.buildGraph(wildcardRoot);
+    builder.close();
+
+    const wildcardTool = new DepGraphTool({ sqlitePath, codebasePath: wildcardRoot });
+    const wildcardResult = wildcardTool.query("main");
+    wildcardTool.close();
+    expect(wildcardResult.calls).toEqual([
+      expect.objectContaining({ symbol: "newHelper", filePath: newFile })
+    ]);
+
+    const siblingTool = new DepGraphTool({ sqlitePath, codebasePath: siblingRoot });
+    const siblingResult = siblingTool.query("main");
+    siblingTool.close();
+    expect(siblingResult.calls).toEqual([
+      expect.objectContaining({ symbol: "siblingHelper", filePath: siblingFile })
+    ]);
+  });
+
+  it("does not resolve a package directory as an imported module", async () => {
+    const packageRoot = join(tempDir, "package");
+    await mkdir(packageRoot, { recursive: true });
+    const entryFile = join(packageRoot, "main.py");
+    const helperFile = join(packageRoot, "helper.py");
+    await writeFile(entryFile, "from . import helper\n", "utf8");
+    await writeFile(helperFile, "value = 1\n", "utf8");
+
+    expect(resolveImport(entryFile, ".", new Map())).toBeNull();
+    expect(resolveImport(entryFile, ".helper", new Map())).toBe(helperFile);
   });
 });

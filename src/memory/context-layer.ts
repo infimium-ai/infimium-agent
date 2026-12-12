@@ -700,7 +700,7 @@ async function readRecentlyTouchedFiles(
 
 function displayPath(filePath: string, projectPath: string): string {
   const relativePath = relative(projectPath, filePath);
-  return relativePath && !relativePath.startsWith("..") ? relativePath : filePath;
+  return relativePath && !(relativePath === ".." || relativePath.startsWith("../") || relativePath.startsWith("..\\")) ? relativePath : filePath;
 }
 
 function serializeSnapshot(
@@ -773,7 +773,7 @@ function compareChangedFiles(
 
 function pathPriority(filePath: string): number {
   if (/^(src|lib|app|api|services|packages|supabase)\//.test(filePath)) return 0;
-  if (/\.(ts|tsx|js|jsx|py|dart)$/.test(filePath)) return 1;
+  if (/\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|gs|py|dart|go|rs|java|cs|rb|php)$/.test(filePath)) return 1;
   if (/\.(md|json|ya?ml|toml)$/.test(filePath)) return 2;
   return 3;
 }

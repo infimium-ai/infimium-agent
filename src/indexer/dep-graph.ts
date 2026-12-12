@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
 
 import { glob } from "glob";
 import Parser, { type Language, type SyntaxNode } from "tree-sitter";
@@ -24,11 +24,11 @@ const CODE_COLLECTION_NAME = "infimium_code";
 export const DEP_GRAPH_DB_PATH = dataPath("infimium.db");
 const require = createRequire(import.meta.url);
 const { tsx, typescript } = TypeScriptGrammars;
-const JS_EXTENSIONS = new Set([".js", ".jsx", ".mjs"]);
-const TS_EXTENSIONS = new Set([".ts", ".tsx"]);
+const JS_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs", ".gs"]);
+const TS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const PY_EXTENSIONS = new Set([".py"]);
 const DART_EXTENSIONS = new Set([".dart"]);
-const RESOLVE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".py", ".dart", ".go", ".rs", ".java"];
+const RESOLVE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".gs", ".py", ".dart", ".go", ".rs", ".java", ".cs", ".rb", ".php"];
 const INDEX_FILES = ["index.ts", "index.tsx", "index.js", "index.jsx", "__init__.py", "index.dart", "main.go", "lib.rs"];
 const CALL_KEYWORDS = new Set([
   "if", "for", "while", "switch", "catch", "function", "return", "typeof", "sizeof",
@@ -161,9 +161,20 @@ export class DepGraphBuilder {
   }
 
   private deleteRowsForRoot(tableName: "symbol_calls" | "http_routes", column: string, rootPath: string): void {
-    this.getDb()
-      .prepare(`DELETE FROM ${tableName} WHERE ${column} = ? OR ${column} LIKE ?`)
-      .run(rootPath, `${rootPath}/%`);
+    const db = this.getDb();
+    const rows = db
+      .prepare(`SELECT rowid AS row_id, ${column} AS file_path FROM ${tableName}`)
+      .all() as Array<{ row_id?: unknown; file_path?: unknown }>;
+    const deleteRow = db.prepare(`DELETE FROM ${tableName} WHERE rowid = ?`);
+    for (const row of rows) {
+      if (
+        typeof row.row_id === "number" &&
+        typeof row.file_path === "string" &&
+        isWithinRoot(row.file_path, rootPath)
+      ) {
+        deleteRow.run(row.row_id);
+      }
+    }
   }
 
   private insertFileImport(sourceFile: string, importedFile: string): void {
@@ -486,7 +497,7 @@ function countNewlines(value: string): number {
 
 async function findCodeFiles(rootPath: string): Promise<string[]> {
   const policy = await createProjectFilePolicy(rootPath);
-  const matches = await glob("**/*.{ts,tsx,js,jsx,py,dart,go,rs,java}", {
+  const matches = await glob("**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,gs,py,dart,go,rs,java,cs,rb,php}", {
     cwd: policy.rootPath,
     absolute: true,
     nodir: true,
@@ -725,11 +736,43 @@ export function resolveImport(
     return null;
   }
 
+  if (PY_EXTENSIONS.has(extname(sourceFile).toLowerCase())) {
+    return resolvePythonImport(sourceFile, importPath);
+  }
+
   return resolveExistingImport(resolve(dirname(sourceFile), importPath));
 }
 
+function resolvePythonImport(sourceFile: string, importPath: string): string | null {
+  const match = /^(\.+)(.*)$/.exec(importPath);
+  if (!match) {
+    return null;
+  }
+
+  const level = match[1]?.length ?? 0;
+  const modulePath = match[2] ?? "";
+  if (level === 0 || !modulePath) {
+    return null;
+  }
+
+  let basePath = dirname(sourceFile);
+  for (let index = 1; index < level; index += 1) {
+    basePath = dirname(basePath);
+  }
+
+  return resolveExistingImport(resolve(basePath, modulePath.replaceAll(".", sep)));
+}
+
 function resolveExistingImport(basePath: string): string | null {
-  return buildImportCandidates(basePath).find((candidate) => existsSync(candidate)) ?? null;
+  return (
+    buildImportCandidates(basePath).find((candidate) => {
+      try {
+        return statSync(candidate).isFile();
+      } catch {
+        return false;
+      }
+    }) ?? null
+  );
 }
 
 function buildImportCandidates(basePath: string): string[] {
@@ -779,5 +822,10 @@ function readDartPackageName(rootPath: string): string | null {
 
 function isWithinRoot(filePath: string, rootPath: string): boolean {
   const relativePath = relative(rootPath, filePath);
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith(`..${sep}`) &&
+      !isAbsolute(relativePath))
+  );
 }

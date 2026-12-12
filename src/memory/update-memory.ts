@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { dirname, relative, resolve } from "node:path";
 import { ContextLayerWriter } from "./context-layer.js";
 import { ProjectMemoryStore, type MemoryCheckpoint } from "./project-memory.js";
 import { createProjectId } from "./project-overview.js";
 import { createProjectFilePolicy } from "../indexer/project-files.js";
+import { isPathWithin } from "../workspace/workspace.js";
 
 export type MemoryUpdateInput = {
   projectPath: string;
@@ -30,8 +31,7 @@ export async function updateMemory(input: MemoryUpdateInput, existingStore?: Pro
   for (const file of input.files ?? []) {
     const absolute = resolve(projectPath, file);
     const canonical = await realpath(absolute).catch(() => absolute);
-    const within = relative(canonicalProject, canonical);
-    if (isAbsolute(within) || within === ".." || within.startsWith("../") || policy.isIgnored(absolute)) {
+    if (!isPathWithin(canonical, canonicalProject) || policy.isIgnored(absolute)) {
       throw new Error("File references must be non-excluded files inside the selected project");
     }
     files.push(relative(projectPath, absolute));

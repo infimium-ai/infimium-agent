@@ -83,15 +83,29 @@ export async function startAutoIndex(options: WatchIndexOptions = {}): Promise<W
     indexing = true;
     try {
       const roots = getRoots();
-      const configuredCodebasePath = config.codebasePath ? resolve(config.codebasePath) : null;
+      const handledRoots = new Set(
+        [config.localDocsPath, config.codebasePath]
+          .filter((path): path is string => Boolean(path))
+          .map((path) => resolve(path))
+      );
       onLog("Auto-index: changes detected, indexing...");
-      await runIndexForPaths(config, {
-        localDocsPath: config.localDocsPath,
-        codebasePath: config.codebasePath
-      });
+      try {
+        await runIndexForPaths(config, {
+          localDocsPath: config.localDocsPath,
+          codebasePath: config.codebasePath
+        });
+      } catch (error: unknown) {
+        const message = error instanceof Error ? error.message : String(error);
+        onLog(`Auto-index failed for configured roots: ${message}`);
+      }
       for (const root of roots) {
-        if (root !== configuredCodebasePath) {
-          await runIndexForProject(root);
+        if (!handledRoots.has(root)) {
+          try {
+            await runIndexForProject(root);
+          } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : String(error);
+            onLog(`Auto-index failed for ${root}: ${message}`);
+          }
         }
       }
       previousFingerprint = await readFingerprint(roots);
@@ -175,7 +189,7 @@ async function findIndexableFiles(roots: string[]): Promise<string[]> {
   const matches = await Promise.all(
     roots.map(async (root) => {
       const policy = await createProjectFilePolicy(root);
-      const rootMatches = await glob("**/*.{md,txt,pdf,html,ts,tsx,js,jsx,py,dart}", {
+      const rootMatches = await glob("**/*.{md,txt,pdf,html,ts,tsx,mts,cts,js,jsx,mjs,cjs,gs,py,dart,go,rs,java,cs,rb,php}", {
         cwd: root,
         absolute: true,
         nodir: true,

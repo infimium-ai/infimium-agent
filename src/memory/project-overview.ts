@@ -12,7 +12,7 @@ import {
   filterProjectFiles
 } from "../indexer/project-files.js";
 
-const SOURCE_GLOB = "**/*.{ts,tsx,js,jsx,mjs,py,dart}";
+const SOURCE_GLOB = "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,gs,py,dart,go,rs,java,cs,rb,php}";
 const MAX_SUMMARY_LENGTH = 360;
 const MAX_LIST_ITEMS = 12;
 
@@ -116,12 +116,22 @@ function countLanguages(filePaths: string[]): ProjectOverview["languages"] {
   const counts = new Map<string, number>();
   const names: Record<string, string> = {
     ".dart": "Dart",
+    ".gs": "JavaScript",
     ".js": "JavaScript",
     ".jsx": "JavaScript",
     ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".go": "Go",
+    ".rs": "Rust",
+    ".java": "Java",
+    ".cs": "C#",
+    ".rb": "Ruby",
+    ".php": "PHP",
     ".py": "Python",
     ".ts": "TypeScript",
-    ".tsx": "TypeScript"
+    ".tsx": "TypeScript",
+    ".mts": "TypeScript",
+    ".cts": "TypeScript"
   };
 
   for (const filePath of filePaths) {

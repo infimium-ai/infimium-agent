@@ -2,9 +2,10 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  OllamaPlanClient,
   buildPlanPrompt,
   createPlan,
   formatPlanError,
@@ -51,6 +52,10 @@ function fakeDepGraph(result: DepGraphResult) {
 }
 
 describe("plan command", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
   it("formats dry-run retrieval context without calling the LLM", async () => {
     const result = await createPlan({
       task: "add a doctor command",
@@ -64,8 +69,8 @@ describe("plan command", () => {
     const output = formatPlanResult(result, "/repo");
 
     expect(output).toContain("Infimium plan dry run");
-    expect(output).toContain("src/commands/doctor.ts:40-72");
-    expect(output).toContain("Imported by: src/index.ts");
+    expect(output).toContain(join("src", "commands", "doctor.ts") + ":40-72");
+    expect(output).toContain("Imported by: " + join("src", "index.ts"));
     expect(output).toContain("LLM call skipped");
   });
 
@@ -82,7 +87,7 @@ describe("plan command", () => {
     expect(prompt).toContain("Task:");
     expect(prompt).toContain("add a doctor command");
     expect(prompt).toContain("runDoctorCommand");
-    expect(prompt).toContain("Imported by: src/index.ts");
+    expect(prompt).toContain("Imported by: " + join("src", "index.ts"));
   });
 
   it("generates a plan and optionally writes plan.md", async () => {
@@ -139,6 +144,21 @@ describe("plan command", () => {
     await expect(readFile(resolve(tempDir, "plan.md"), "utf8")).resolves.toContain(
       "# Infimium plan"
     );
+  });
+
+  it("bounds Ollama plan requests with a timeout", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue({
+      ok: true,
+      json: async () => ({ response: "## Summary\nPlan" })
+    } as Response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      new OllamaPlanClient().generate("prompt", "llama3.1", "http://localhost:11434")
+    ).resolves.toBe("## Summary\nPlan");
+
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(request.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("prints the exact model pull command when the plan model is missing", () => {

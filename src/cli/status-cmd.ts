@@ -1,6 +1,6 @@
 import { existsSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { resolve, sep } from "node:path";
 
 import { dataPath } from "../paths.js";
 import { createVectorClient } from "../vector-store.js";
@@ -124,9 +124,9 @@ function readDocsStats(
       ? db
           .prepare(
             `SELECT COUNT(*) AS files, COALESCE(SUM(chunk_count), 0) AS chunks
-             FROM indexed_docs WHERE file_path = ? OR file_path LIKE ?`
+             FROM indexed_docs WHERE ${projectPathCondition("file_path")}`
           )
-          .get(projectPath, `${projectPath}/%`) as NumberRow | undefined
+          .get(...projectPathParams(projectPath)) as NumberRow | undefined
       : db
           .prepare(
             "SELECT COUNT(*) AS files, COALESCE(SUM(chunk_count), 0) AS chunks FROM indexed_docs"
@@ -157,8 +157,8 @@ function readCodeStats(
          FROM indexed_code_files`;
     const row = projectPath
       ? db
-          .prepare(`${baseSql} WHERE file_path = ? OR file_path LIKE ?`)
-          .get(projectPath, `${projectPath}/%`) as NumberRow | undefined
+          .prepare(`${baseSql} WHERE ${projectPathCondition("file_path")}`)
+          .get(...projectPathParams(projectPath)) as NumberRow | undefined
       : db.prepare(baseSql).get() as NumberRow | undefined;
 
     return {
@@ -179,8 +179,8 @@ function readGraphStats(
         ? projectPath
           ? readParameterizedCount(
               db,
-              "SELECT COUNT(*) AS count FROM file_imports WHERE source_file = ? OR source_file LIKE ?",
-              [projectPath, `${projectPath}/%`]
+              `SELECT COUNT(*) AS count FROM file_imports WHERE ${projectPathCondition("source_file")}`,
+              projectPathParams(projectPath)
             )
           : readCount(db, "SELECT COUNT(*) AS count FROM file_imports")
         : 0,
@@ -188,8 +188,8 @@ function readGraphStats(
         ? projectPath
           ? readParameterizedCount(
               db,
-              "SELECT COUNT(*) AS count FROM symbol_calls WHERE caller_file = ? OR caller_file LIKE ?",
-              [projectPath, `${projectPath}/%`]
+              `SELECT COUNT(*) AS count FROM symbol_calls WHERE ${projectPathCondition("caller_file")}`,
+              projectPathParams(projectPath)
             )
           : readCount(db, "SELECT COUNT(*) AS count FROM symbol_calls")
         : 0,
@@ -197,8 +197,8 @@ function readGraphStats(
         ? projectPath
           ? readParameterizedCount(
               db,
-              "SELECT COUNT(*) AS count FROM http_routes WHERE file_path = ? OR file_path LIKE ?",
-              [projectPath, `${projectPath}/%`]
+              `SELECT COUNT(*) AS count FROM http_routes WHERE ${projectPathCondition("file_path")}`,
+              projectPathParams(projectPath)
             )
           : readCount(db, "SELECT COUNT(*) AS count FROM http_routes")
         : 0
@@ -266,6 +266,26 @@ function readCount(db: Database, sql: string): number {
 function readParameterizedCount(db: Database, sql: string, values: string[]): number {
   const row = db.prepare(sql).get(...values) as NumberRow | undefined;
   return readNumber(row, "count");
+}
+
+/**
+ * SQLite LIKE treats `%` and `_` as wildcards and the original implementation
+ * always appended a POSIX `/`, so project-scoped counts silently returned zero
+ * on Windows, where indexed paths use `\`. Match the real path separator and
+ * escape LIKE metacharacters so directories such as `my_project` cannot match
+ * a sibling like `myXproject`.
+ */
+function projectPathCondition(column: string): string {
+  return `(${column} = ? OR ${column} LIKE ? ESCAPE '\\')`;
+}
+
+function projectPathParams(projectPath: string): string[] {
+  const prefix = projectPath.endsWith(sep) ? projectPath : `${projectPath}${sep}`;
+  return [projectPath, `${escapeLikePattern(prefix)}%`];
+}
+
+function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (match) => `\\${match}`);
 }
 
 function readNumber(row: NumberRow | undefined, key: string): number {
