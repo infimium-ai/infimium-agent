@@ -2,8 +2,9 @@ import { access, mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { loadConfig } from "../src/config.js";
 import { initEnv } from "../src/cli/init.js";
 import { findProjectEnv } from "../src/env.js";
 
@@ -42,5 +43,27 @@ describe("zero-config setup", () => {
     const content = await readFile(join(configPath, ".env"), "utf8");
     expect(content).toContain("INFIMIUM_TELEMETRY=false");
     log.mockRestore();
+  });
+});
+
+describe("search provider configuration", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("rejects the unsupported serp provider instead of silently using Brave", () => {
+    vi.stubEnv("SEARCH_PROVIDER", "serp");
+    vi.stubEnv("SEARCH_API_KEY", "test-key");
+
+    expect(() => loadConfig()).toThrow(
+      'Invalid SEARCH_PROVIDER. Expected "tinyfish" or "brave".'
+    );
+  });
+
+  it("accepts the supported brave provider", () => {
+    vi.stubEnv("SEARCH_PROVIDER", "brave");
+    vi.stubEnv("SEARCH_API_KEY", "test-key");
+
+    expect(loadConfig().searchProvider).toBe("brave");
   });
 });

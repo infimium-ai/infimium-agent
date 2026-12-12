@@ -12,6 +12,7 @@ import {
 
 const DEFAULT_MEMORY_MODEL = "llama3.1";
 const MAX_PROMPT_CHARS = 24_000;
+const OLLAMA_COMPACTION_TIMEOUT_MS = 60_000;
 const OLLAMA_COMPACTION_FORMAT = {
   type: "object",
   additionalProperties: false,
@@ -198,7 +199,8 @@ async function generateWithOllama(input: {
       prompt,
       stream: false,
       format: OLLAMA_COMPACTION_FORMAT
-    })
+    }),
+    signal: AbortSignal.timeout(OLLAMA_COMPACTION_TIMEOUT_MS)
   });
   if (!response.ok) return null;
   const body = (await response.json()) as OllamaGenerateResponse;
@@ -274,7 +276,7 @@ function extractFilePaths(projectPath: string, events: MemoryScratchpadEvent[]):
     for (const match of text.matchAll(pathPattern)) {
       const value = match[1]?.trim();
       if (!value) continue;
-      const portablePath = sep === "/" ? value : value.split("\\").join("/");
+      const portablePath = value.split("\\").join("/");
       const absolute = resolve(projectPath, portablePath);
       const display = relative(projectPath, absolute).split(sep).join("/");
       if (display && display !== ".." && !display.startsWith("../")) paths.add(display);

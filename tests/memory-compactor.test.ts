@@ -144,6 +144,7 @@ describe("memory compactor", () => {
       const requestBody = JSON.parse(String(request.body)) as { format?: unknown };
 
       expect(requestBody.format).toMatchObject({ type: "object" });
+      expect(request.signal).toBeInstanceOf(AbortSignal);
       expect(result.archive.milestone).toBe("Validate model compaction");
       expect(result.archive.summary).not.toContain("unresolved");
       expect(result.archive.unresolvedBlockers).toEqual([]);

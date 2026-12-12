@@ -405,7 +405,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isWithinRoot(filePath: string, rootPath: string): boolean {
   const relativePath = relative(canonicalFilePath(rootPath), canonicalFilePath(filePath));
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+  return (
+    relativePath === "" ||
+    (relativePath !== ".." &&
+      !relativePath.startsWith(`..${sep}`) &&
+      !isAbsolute(relativePath))
+  );
 }
 
 function canonicalFilePath(filePath: string): string {

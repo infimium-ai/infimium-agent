@@ -104,6 +104,32 @@ describe("WebSearchTool", () => {
     );
   });
 
+  it("clamps Brave results when the provider returns more than requested", async () => {
+    const fetchMock = vi.fn<typeof fetch>();
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        web: {
+          results: [
+            { title: "One", url: "https://example.com/1", description: "First" },
+            { title: "Two", url: "https://example.com/2", description: "Second" },
+            { title: "Three", url: "https://example.com/3", description: "Third" }
+          ]
+        }
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const output = await runWebSearch(
+      { searchApiKey: "test-key", searchProvider: "brave" },
+      "infimium",
+      2
+    );
+
+    expect(output).toContain("[1] One");
+    expect(output).toContain("[2] Two");
+    expect(output).not.toContain("[3]");
+  });
+
   it("clamps oversized result limits before calling the provider", async () => {
     const fetchMock = vi.fn<typeof fetch>();
     fetchMock.mockResolvedValue(jsonResponse({ web: { results: [] } }));

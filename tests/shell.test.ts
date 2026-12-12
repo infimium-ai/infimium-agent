@@ -46,6 +46,14 @@ describe("ShellTool", () => {
     expect(result.exitCode).toBe(1);
   });
 
+  it("reports a failure when the process is terminated by a signal", async () => {
+    const tool = new ShellTool({ shellAllowlist: [...allowlist, "sh"] });
+
+    const result = await tool.run("sh -c 'kill -TERM $$'", process.cwd(), 5);
+
+    expect(result.exitCode).toBeGreaterThan(0);
+  });
+
   it("enforces timeout", async () => {
     const tool = new ShellTool({ shellAllowlist: allowlist });
 

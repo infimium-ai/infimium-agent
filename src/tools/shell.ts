@@ -157,7 +157,7 @@ function spawnCommand(
       });
     });
 
-    child.on("close", (code) => {
+    child.on("close", (code, signal) => {
       if (settled) {
         return;
       }
@@ -170,7 +170,7 @@ function spawnCommand(
           didTimeout ? appendWithNewline(stderr, `Command timed out after ${timeoutSeconds} seconds`) : stderr,
           "stderr"
         ),
-        exitCode: didTimeout ? 1 : code ?? 0,
+        exitCode: didTimeout ? 1 : code ?? signalExitCode(signal),
         durationMs: Date.now() - start
       });
     });
@@ -179,6 +179,32 @@ function spawnCommand(
 
 function isAbortError(error: Error): boolean {
   return error.name === "AbortError" || error.message.toLowerCase().includes("abort");
+}
+
+const SIGNAL_EXIT_CODES: Record<string, number> = {
+  SIGHUP: 129,
+  SIGINT: 130,
+  SIGQUIT: 131,
+  SIGILL: 132,
+  SIGTRAP: 133,
+  SIGABRT: 134,
+  SIGBUS: 135,
+  SIGFPE: 136,
+  SIGKILL: 137,
+  SIGUSR1: 138,
+  SIGSEGV: 139,
+  SIGUSR2: 140,
+  SIGPIPE: 141,
+  SIGALRM: 142,
+  SIGTERM: 143
+};
+
+function signalExitCode(signal: NodeJS.Signals | null): number {
+  if (!signal) {
+    return 0;
+  }
+
+  return SIGNAL_EXIT_CODES[signal] ?? 1;
 }
 
 function appendWithNewline(value: string, suffix: string): string {

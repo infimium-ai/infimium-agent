@@ -3,6 +3,7 @@ import TurndownService from "turndown";
 
 const FETCH_TIMEOUT_MS = 15_000;
 const MAX_OUTPUT_CHARS = 40_000;
+const MAX_HTML_BYTES = 5 * 1024 * 1024;
 
 type ExtractMode = "text" | "markdown";
 
@@ -39,7 +40,10 @@ export class FetchUrlTool {
         return `URL returned ${contentType}, not HTML: ${url}`;
       }
 
-      const html = await response.text();
+      const html = await readLimitedResponseText(response, MAX_HTML_BYTES);
+      if (html === null) {
+        return `Failed to fetch ${url}: response body exceeds ${MAX_HTML_BYTES / (1024 * 1024)} MB`;
+      }
       const markdown = this.extractMainContent(html, extract);
 
       return truncateOutput(markdown, url);
@@ -83,6 +87,47 @@ function firstMatchingHtml(
   }
 
   return "";
+}
+
+async function readLimitedResponseText(
+  response: Response,
+  maxBytes: number
+): Promise<string | null> {
+  const contentLength = response.headers.get("content-length");
+  const declaredBytes = contentLength ? Number(contentLength) : Number.NaN;
+  if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+    return null;
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    return Buffer.byteLength(text, "utf8") > maxBytes ? null : text;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let totalBytes = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  return text + decoder.decode();
 }
 
 function truncateOutput(content: string, url: string): string {

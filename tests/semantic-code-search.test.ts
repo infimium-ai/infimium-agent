@@ -162,8 +162,9 @@ describe("CodeSearchTool", () => {
     expect(collection.count).not.toHaveBeenCalled();
   });
 
-  it("returns the empty collection message", async () => {
-    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockResolvedValue(embeddingResponse()));
+  it("returns the empty collection message without contacting Ollama", async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(embeddingResponse());
+    vi.stubGlobal("fetch", fetchMock);
     const collection = {
       count: vi.fn().mockResolvedValue(0),
       query: vi.fn()
@@ -177,6 +178,8 @@ describe("CodeSearchTool", () => {
     );
 
     expect(output).toBe("Code not indexed. Run: infimium index");
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(collection.query).not.toHaveBeenCalled();
   });
 
   it("returns the embedded vector store unavailable message", async () => {

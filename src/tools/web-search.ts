@@ -191,7 +191,8 @@ export class WebSearchTool {
 
     return (body.web?.results ?? [])
       .map(toBraveSearchResult)
-      .filter((result): result is SearchResult => result !== null);
+      .filter((result): result is SearchResult => result !== null)
+      .slice(0, maxResults);
   }
 
   private async fetchWithRetry(url: URL, headers: Record<string, string>): Promise<Response> {

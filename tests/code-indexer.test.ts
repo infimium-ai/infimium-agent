@@ -1,10 +1,14 @@
 import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CodeIndexer } from "../src/indexer/code-indexer.js";
+
+const require = createRequire(import.meta.url);
+const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
 
 type FakeCollection = {
   delete: ReturnType<typeof vi.fn>;
@@ -253,5 +257,48 @@ describe("CodeIndexer", () => {
 
     expect(stats.filesPruned).toBe(1);
     expect(collection.delete).toHaveBeenLastCalledWith({ where: { filePath } });
+  });
+
+  it("prunes stale rows inside the root even when their name begins with two dots", async () => {
+    const stalePath = join(tempDir, "..notes.ts");
+    const collection = {
+      delete: vi.fn().mockResolvedValue(undefined),
+      get: vi.fn().mockResolvedValue({ metadatas: [] }),
+      upsert: vi.fn().mockResolvedValue(undefined)
+    };
+
+    const firstIndexer = new CodeIndexer(
+      { ollamaHost: "http://ollama.test" },
+      fakeClient(collection),
+      undefined,
+      sqlitePath,
+      join(tempDir, "dep-graph.db")
+    );
+    await firstIndexer.indexCodebase(tempDir);
+    firstIndexer.close();
+
+    const db = new DatabaseSync(sqlitePath);
+    try {
+      db.prepare(
+        `INSERT OR REPLACE INTO indexed_code_files
+          (file_path, content_hash, indexed_at, symbol_count)
+         VALUES (?, ?, ?, ?)`
+      ).run(stalePath, "hash", 1, 1);
+    } finally {
+      db.close();
+    }
+
+    const secondIndexer = new CodeIndexer(
+      { ollamaHost: "http://ollama.test" },
+      fakeClient(collection),
+      undefined,
+      sqlitePath,
+      join(tempDir, "dep-graph.db")
+    );
+    const stats = await secondIndexer.indexCodebase(tempDir);
+    secondIndexer.close();
+
+    expect(stats.filesPruned).toBe(1);
+    expect(collection.delete).toHaveBeenCalledWith({ where: { filePath: stalePath } });
   });
 });

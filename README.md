@@ -353,7 +353,7 @@ infimium index --yes --no-playground
 - **Embedded SQLite:** Fast local database running in WAL mode for vectors, graphs, checkpoints, and memory. Zero Docker or external database services required.
 - **Tree-sitter AST Extraction:** Native and WASM parsers extract symbols, signatures, docstrings, imports, and call sites.
 - **Supported Languages:**
-  - **Bundled:** TypeScript, JavaScript, Python, Dart.
+  - **Bundled:** TypeScript, JavaScript (including Google Apps Script `.gs`), Python, Dart.
   - **Dynamic WASM:** Go, Rust, Java, Ruby, PHP, C#.
 - **Boundary-Aware Chunking:** Documentation indexing respects Markdown headings, code blocks, and paragraph boundaries.
 - **Ignore Rules:** Honors `.gitignore`, `.infimiumignore`, and built-in rules (excluding `node_modules`, build outputs, binaries, and caches).

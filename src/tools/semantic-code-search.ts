@@ -134,6 +134,7 @@ export class CodeSearchTool {
 
     try {
       const collection = await this.getCollection();
+      await this.assertCollectionHasDocuments(collection);
       const queryEmbedding = await this.embedQueryWithRetry(query);
       return this.queryCollection(collection, queryEmbedding, language, topK, codebasePath);
     } catch (error: unknown) {
@@ -179,6 +180,31 @@ export class CodeSearchTool {
     }
   }
 
+  /**
+   * Check the index before calling Ollama. Embedding first made an empty index
+   * look like an outage when Ollama was not running, and it wasted an embedding
+   * round-trip on every search against an unindexed project.
+   */
+  private async assertCollectionHasDocuments(collection: CollectionLike): Promise<void> {
+    try {
+      if ((await collection.count()) === 0) {
+        throw new CodeSearchEmptyError();
+      }
+    } catch (error: unknown) {
+      if (error instanceof CodeSearchEmptyError) {
+        throw error;
+      }
+
+      if (isTransientError(error)) {
+        throw new CodeSearchUnavailableError();
+      }
+
+      throw new CodeSearchUnavailableError(
+        error instanceof Error ? error.message : "Vector store query error"
+      );
+    }
+  }
+
   private async queryCollection(
     collection: CollectionLike,
     queryEmbedding: number[],
@@ -187,11 +213,6 @@ export class CodeSearchTool {
     projectPath: string
   ): Promise<CodeResult[]> {
     try {
-      const count = await collection.count();
-      if (count === 0) {
-        throw new CodeSearchEmptyError();
-      }
-
       const queryArgs: QueryArgs = {
         queryEmbeddings: [queryEmbedding],
         nResults: topK,
