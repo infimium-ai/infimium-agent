@@ -15,6 +15,16 @@ vi.mock("../src/cli/index-cmd.js", () => ({
   runIndexForProject: runIndexForProjectMock
 }));
 
+async function waitForIndexCall(timeoutMs = 5_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (runIndexForPathsMock.mock.calls.length === 0) {
+    if (Date.now() > deadline) {
+      throw new Error("Timed out waiting for the watcher to trigger an index");
+    }
+    await delay(10);
+  }
+}
+
 describe("auto-index watcher", () => {
   let tempDir: string;
   let codebasePath: string;
@@ -51,7 +61,7 @@ describe("auto-index watcher", () => {
     });
 
     await writeFile(join(codebasePath, "new-file.ts"), "export const two = 2;\n", "utf8");
-    await delay(250);
+    await waitForIndexCall();
 
     expect(runIndexForPathsMock).toHaveBeenCalledOnce();
     handle.stop();
