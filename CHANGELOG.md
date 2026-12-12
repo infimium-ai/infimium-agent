@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.13
+
+- Added the `infimium_issue` MCP tool and `infimium issue` CLI command so users can raise bug reports, feature requests, enhancements, questions, documentation updates, or feedback directly through their AI agent.
+- Added safe non-sensitive version/OS diagnostics, local staging under `data/issues`, pre-filled GitHub issue URL fallback, and automatic GitHub REST API submission when a token or authenticated `gh` CLI is available.
+- Updated `README.md` with documentation and examples for `infimium_issue` and `infimium issue`.
+
 ## 0.5.12
 
 - Reconciled C# dynamic grammar loading and language definitions with upstream `main`.
