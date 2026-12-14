@@ -1,0 +1,26 @@
+{
+  "name": "infimium-rdt",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "./bin/infimium-rdt",
+    "test": "go test ./...",
+    "build:ui": "vite build --config vite.config.mjs",
+    "build:go": "go build -o bin/infimium-rdt ./cmd/infimium-rdt",
+    "build": "npm run build:ui && npm run build:go"
+  },
+  "dependencies": {
+    "@dagrejs/dagre": "^3.1.1",
+    "@fullcalendar/daygrid": "6.1.19",
+    "@fullcalendar/interaction": "6.1.19",
+    "@fullcalendar/list": "6.1.19",
+    "@fullcalendar/react": "6.1.19",
+    "infimium": "file:..",
+    "lucide-react": "^1.25.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^4.3.1",
+    "vite": "^5.4.2"
+  }
+}

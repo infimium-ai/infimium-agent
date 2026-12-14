@@ -1,0 +1,6 @@
+.prompt-refine{display:flex;align-items:center;justify-content:flex-end;gap:6px;min-height:32px;margin-top:4px;color:var(--p-accent,#aaa3ff)}
+.prompt-refine>span{font-size:11px;overflow-wrap:anywhere;max-width:100%;color:var(--p-muted,#aaaab5)}
+.prompt-refine [role=alert]{color:#e07979;text-align:right}
+.refine-spinner{animation:refine-spin 1s linear infinite}
+@keyframes refine-spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.refine-spinner{animation:none}}
