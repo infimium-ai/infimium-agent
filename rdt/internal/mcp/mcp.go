@@ -325,8 +325,8 @@ func handleMessage(ctx context.Context, backend server.Backend, raw []byte) *jso
 				"protocolVersion": proto,
 				"capabilities":    map[string]any{"tools": map[string]any{}},
 				"serverInfo": map[string]any{
-					"name":    "infimium-private-flagship",
-					"version": "0.0.2",
+					"name":    "infimium-rdt",
+					"version": "0.1.0",
 				},
 			},
 		}

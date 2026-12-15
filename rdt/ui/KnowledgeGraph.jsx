@@ -6,7 +6,7 @@ export default function KnowledgeGraph({project}){
   const [data,setData]=useState(null),[error,setError]=useState(''),[query,setQuery]=useState(''),[focus,setFocus]=useState(''),[zoom,setZoom]=useState(1),[revision,setRevision]=useState(0);
   useEffect(()=>{
     const controller=new AbortController();setData(null);setFocus('');setError('');
-    fetch(`/api/observability/workspace?project=${encodeURIComponent(project)}`,{signal:controller.signal,headers:{Authorization:`Bearer ${sessionStorage.getItem('infimium-private-session')??''}`}})
+    fetch(`/api/observability/workspace?project=${encodeURIComponent(project)}`,{signal:controller.signal,headers:{Authorization:`Bearer ${sessionStorage.getItem('infimium-rdt-session')??''}`}})
       .then(async response=>{const body=await response.json();if(!response.ok)throw new Error(body.error??'Graph unavailable');return body;})
       .then(setData).catch(error=>{if(error.name!=='AbortError')setError(error.message);});
     return()=>controller.abort();

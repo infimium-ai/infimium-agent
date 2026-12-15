@@ -22,7 +22,7 @@ func TestCLIHelpDoctorGraphAndMapHostOnly(t *testing.T) {
 	// 1. help
 	var out, errBuf bytes.Buffer
 	code := Run(context.Background(), []string{"help"}, staticFS, strings.NewReader(""), &out, &errBuf)
-	if code != 0 || !strings.Contains(out.String(), "Private Infimium flagship preview") {
+	if code != 0 || !strings.Contains(out.String(), "Infimium RDT engine") {
 		t.Fatalf("unexpected help output: code=%d out=%q err=%q", code, out.String(), errBuf.String())
 	}
 

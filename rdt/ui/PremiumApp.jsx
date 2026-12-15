@@ -10,7 +10,7 @@ import {ProjectContext} from './ProjectContext.jsx';
 const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 const navigation = [ ['dashboard', 'Dashboard', LayoutDashboard], ['calendar', 'Intent Queue', CalendarDays], ['roadmaps', 'Change Plans', ListTodo], ['pulse', 'Engineering Insights', Activity], ['memory', 'Project memory', Brain], ['graph', 'Knowledge graph', Network], ['index', 'Index & logs', TerminalSquare], ['economics', 'Token economics', Wallet] ];
-const token = () => sessionStorage.getItem('infimium-private-session') ?? '';
+const token = () => sessionStorage.getItem('infimium-rdt-session') ?? '';
 const Observability = lazy(() => import('./Observability.jsx'));
 const Calendar = lazy(() => import('./Calendar.jsx'));
 const KnowledgeGraph = lazy(() => import('./KnowledgeGraph.jsx'));

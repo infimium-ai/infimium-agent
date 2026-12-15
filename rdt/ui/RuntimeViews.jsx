@@ -3,7 +3,7 @@ import {GitBranch,FolderGit2,RefreshCw,ChevronDown,ChevronRight,FolderOpen,X} fr
 import {AgentTrace} from './AgentTrace.jsx';
 import './runtime-views.css';
 
-async function api(route,body,signal){const response=await fetch(`/api/premium/${route}`,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:`Bearer ${sessionStorage.getItem('infimium-private-session')??''}`},body:body?JSON.stringify(body):undefined,signal});const data=await response.json();if(!response.ok)throw new Error(data.error??'Request failed');return data;}
+async function api(route,body,signal){const response=await fetch(`/api/premium/${route}`,{method:body?'POST':'GET',headers:{'Content-Type':'application/json',Authorization:`Bearer ${sessionStorage.getItem('infimium-rdt-session')??''}`},body:body?JSON.stringify(body):undefined,signal});const data=await response.json();if(!response.ok)throw new Error(data.error??'Request failed');return data;}
 function useRuntime(project){const [data,setData]=useState(null),[error,setError]=useState(''),[revision,setRevision]=useState(0);useEffect(()=>{setData(null);setError('');},[project]);useEffect(()=>{let cancelled=false,timer,controller;const read=async()=>{controller=new AbortController();try{const result=await api('runtime',{project_path:project},controller.signal);if(!cancelled){setData(result);setError('');}}catch(error){if(!cancelled&&error.name!=='AbortError')setError(error.message);}if(!cancelled)timer=setTimeout(read,5000);};read();return()=>{cancelled=true;clearTimeout(timer);controller?.abort();};},[project,revision]);return {data,error,refresh:()=>setRevision(value=>value+1)};}
 
 export function RepositoryCards({selected,onSelect}){

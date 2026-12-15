@@ -10,7 +10,7 @@ export function PromptPreview({request,project,onRefined,disabled=false}) {
   async function refine(){
     const captured={request,project};controller.current?.abort();const operation=new AbortController();controller.current=operation;setBusy(true);setError('');
     try{
-      const response=await fetch('/api/map',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${sessionStorage.getItem('infimium-private-session')??''}`},body:JSON.stringify({action:'refine_prompt',task:request,modelRefine:true,...(project?{project_path:project}:{})}),signal:operation.signal});
+      const response=await fetch('/api/map',{method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${sessionStorage.getItem('infimium-rdt-session')??''}`},body:JSON.stringify({action:'refine_prompt',task:request,modelRefine:true,...(project?{project_path:project}:{})}),signal:operation.signal});
       const data=await response.json();if(!response.ok)throw new Error(data.error??'Refinement failed.');
       if(current.current.project!==captured.project||current.current.request!==captured.request)return;
       if(data.refined===captured.request){setError('The engine suggested no wording changes.');return;}

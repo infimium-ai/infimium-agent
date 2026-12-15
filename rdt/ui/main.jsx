@@ -17,9 +17,9 @@ import {RequirementsOutline,TasksOutline} from './RdtOutline.jsx';
 import {mapContext} from './map-context.mjs';
 
 const initialToken = location.hash.slice(1);
-if (initialToken) { sessionStorage.setItem('infimium-private-session', initialToken); history.replaceState(null, '', location.pathname + location.search); }
+if (initialToken) { sessionStorage.setItem('infimium-rdt-session', initialToken); history.replaceState(null, '', location.pathname + location.search); }
 async function api(route, body) {
-  const response = await fetch(`/api/${route}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('infimium-private-session') ?? ''}` }, body: body ? JSON.stringify(body) : undefined });
+  const response = await fetch(`/api/${route}`, { method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionStorage.getItem('infimium-rdt-session') ?? ''}` }, body: body ? JSON.stringify(body) : undefined });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error ?? 'Request failed.');
   return data;

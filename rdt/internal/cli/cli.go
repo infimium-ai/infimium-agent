@@ -117,7 +117,7 @@ func parseCLIArgs(args []string) (parsedFlags, error) {
 	return f, nil
 }
 
-const helpText = `Private Infimium flagship preview
+const helpText = `Infimium RDT engine
 Commands: doctor, prepare-tokenizer, graph <task>, map [task], getmap [id], infimium_getmap [id], resume <id>, serve, mcp
 Required for project commands: --project /absolute/project
 Local testing: --local-dev
@@ -310,7 +310,7 @@ func Run(ctx context.Context, args []string, staticFS fs.FS, stdin io.Reader, st
 		if plannerDesc == "" {
 			plannerDesc = "host-agent; local generation unavailable"
 		}
-		fmt.Fprintf(stderr, "Private Infimium Premium (%s)\nPlanner: %s\n%s\n", acc.Mode, plannerDesc, running.URL)
+		fmt.Fprintf(stderr, "Infimium RDT (%s)\nPlanner: %s\n%s\n", acc.Mode, plannerDesc, running.URL)
 		if flags.open {
 			_ = openBrowser(running.URL)
 		}
@@ -397,7 +397,7 @@ func Run(ctx context.Context, args []string, staticFS fs.FS, stdin io.Reader, st
 
 	default:
 		ws.Close()
-		fmt.Fprintln(stderr, "Unknown private command. Run help.")
+		fmt.Fprintln(stderr, "Unknown RDT command. Run help.")
 		return 1
 	}
 }

@@ -1,0 +1,13 @@
+# Compiled Go binary and runtime data
+bin/
+data/
+node_modules/
+
+# Generated Vite UI bundle (keep .gitkeep for go:embed)
+dist/*
+!dist/.gitkeep
+
+# SQLite files
+*.db
+*.db-wal
+*.db-shm

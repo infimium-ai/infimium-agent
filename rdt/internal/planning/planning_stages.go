@@ -39,7 +39,7 @@ func CompilerIdentity() string {
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		return util.HashJSON(bi)
 	}
-	return util.SHA256String("infimium-private-go-v1:" + filepath.Base(os.Args[0]))
+	return util.SHA256String("infimium-rdt-go-v1:" + filepath.Base(os.Args[0]))
 }
 
 type ReviewFinding struct {
