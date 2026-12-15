@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { extname } from "node:path";
+import { basename, dirname, extname } from "node:path";
 
 import Parser, { type Language, type SyntaxNode } from "tree-sitter";
 import JavaScript from "tree-sitter-javascript";
@@ -24,7 +24,8 @@ export type CodeLanguage =
   | "java"
   | "csharp"
   | "ruby"
-  | "php";
+  | "php"
+  | "sql";
 
 export type CodeSymbol = {
   name: string;
@@ -43,6 +44,7 @@ const JS_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs"]);
 const TS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const PY_EXTENSIONS = new Set([".py"]);
 const DART_EXTENSIONS = new Set([".dart"]);
+const SQL_EXTENSIONS = new Set([".sql"]);
 const DYNAMIC_EXTENSIONS = new Map<string, DynamicGrammarName>([
   [".go", "go"],
   [".rs", "rust"],
@@ -64,6 +66,9 @@ export class CodeParser {
 
     try {
       const source = readFileSync(filePath, "utf8");
+      if (language === "sql") {
+        return parseSqlSymbols(source, filePath);
+      }
       if (language === "dart") {
         return parseDartSymbols(source, filePath);
       }
@@ -72,10 +77,6 @@ export class CodeParser {
       parser.setLanguage(loadLanguage(filePath, language));
 
       const tree = parser.parse(source);
-      if (tree.rootNode.hasError) {
-        return [];
-      }
-
       return extractSymbols(tree.rootNode, source, filePath, language);
     } catch (error: unknown) {
       // Native tree-sitter bindings can fail on Windows or with mismatched Node ABI.
@@ -104,7 +105,7 @@ export class CodeParser {
         const parser = new WasmParser();
         parser.setLanguage(grammar);
         const tree = parser.parse(source);
-        if (!tree || tree.rootNode.hasError) {
+        if (!tree) {
           return [];
         }
         return extractDynamicSymbols(tree.rootNode, source, filePath, language);
@@ -131,7 +132,7 @@ export class CodeParser {
           const parser = new WasmParser();
           parser.setLanguage(grammar);
           const tree = parser.parse(source);
-          if (!tree || tree.rootNode.hasError) {
+          if (!tree) {
             return [];
           }
           console.error(`Info: native tree-sitter failed for ${filePath}, fell back to WASM parser successfully.`);
@@ -166,6 +167,10 @@ function detectLanguage(filePath: string): CodeLanguage | null {
     return "dart";
   }
 
+  if (SQL_EXTENSIONS.has(extension)) {
+    return "sql";
+  }
+
   const dynamicLanguage = DYNAMIC_EXTENSIONS.get(extension);
   if (dynamicLanguage) {
     return dynamicLanguage;
@@ -183,8 +188,8 @@ function loadLanguage(filePath: string, language: CodeLanguage): Language {
     return Python;
   }
 
-  if (language === "dart" || isWasmOnlyLanguage(language)) {
-    throw new Error(`${language} uses the modern Tree-sitter runtime`);
+  if (language === "dart" || language === "sql" || isWasmOnlyLanguage(language)) {
+    throw new Error(`${language} uses a dedicated parser runtime`);
   }
 
   return extname(filePath).toLowerCase() === ".tsx" ? tsx : typescript;
@@ -216,13 +221,17 @@ function extractDynamicSymbols(
   const symbols: CodeSymbol[] = [];
 
   function visit(node: WasmNode): void {
+    if (node.type === "ERROR" || node.isMissing) {
+      return;
+    }
+
     const type = dynamicSymbolType(node, language);
     if (type) {
       const nameNode = node.childForFieldName("name") ??
         node.namedChildren.find(
           (child): child is WasmNode => child !== null && isDynamicNameNode(child)
         );
-      if (nameNode) {
+      if (nameNode && nameNode.type !== "ERROR" && !nameNode.isMissing) {
         symbols.push(createDynamicSymbol(node, nameNode.text, type, source, filePath, language));
       }
     }
@@ -350,6 +359,10 @@ function extractSymbols(
   const symbols: CodeSymbol[] = [];
 
   function visit(node: SyntaxNode): void {
+    if (node.type === "ERROR" || node.isMissing) {
+      return;
+    }
+
     const symbol = symbolFromNode(node, source, filePath, language);
     if (symbol) {
       symbols.push(symbol);
@@ -409,6 +422,13 @@ function jsTsSymbolFromNode(
       filePath,
       language
     );
+  }
+
+  if (node.type === "call_expression") {
+    const edgeHandlerName = readEdgeServeHandlerName(node, filePath);
+    if (edgeHandlerName) {
+      return createSymbol(node, edgeHandlerName, "function", source, filePath, language);
+    }
   }
 
   return null;
@@ -508,17 +528,38 @@ function readSignatureText(node: SyntaxNode, source: string): string {
 function parseDartSymbols(source: string, filePath: string): CodeSymbol[] {
   const parser = new DartParser();
   parser.setLanguage(Dart);
-  const tree = parser.parse(source);
+  let tree = parser.parse(source);
   if (tree.rootNode.hasError) {
-    return [];
+    const sanitized = sanitizeDart38ForTreeSitter(source);
+    if (sanitized !== source) {
+      tree = parser.parse(sanitized);
+    }
   }
-
   const symbols: CodeSymbol[] = [];
 
   function visit(node: DartSyntaxNode): void {
-    if (node.type === "class_definition") {
-      const nameNode = node.childForFieldName("name");
-      if (nameNode) {
+    if (node.startIndex === node.endIndex) {
+      return;
+    }
+
+    if (node.type === "ERROR") {
+      for (const child of node.namedChildren) {
+        visit(child);
+      }
+      return;
+    }
+
+    if (
+      node.type === "class_definition" ||
+      node.type === "mixin_declaration" ||
+      node.type === "enum_declaration" ||
+      node.type === "extension_declaration" ||
+      node.type === "extension_type_declaration"
+    ) {
+      const nameNode =
+        node.childForFieldName("name") ??
+        node.namedChildren.find((child) => child.type === "identifier");
+      if (nameNode && nameNode.type !== "ERROR" && nameNode.text.trim()) {
         symbols.push(createDartSymbol(node, nameNode.text, "class", source, filePath));
       }
     } else if (node.type === "method_signature") {
@@ -545,11 +586,14 @@ function parseDartSymbols(source: string, filePath: string): CodeSymbol[] {
         symbols.push(createDartSymbol(node, name, "method", source, filePath));
       }
     } else if (
-      node.type === "function_signature" &&
+      (node.type === "function_signature" ||
+        node.type === "getter_signature" ||
+        node.type === "setter_signature") &&
       node.parent?.type !== "method_signature"
     ) {
-      const nameNode = node.childForFieldName("name");
-      if (nameNode) {
+      const nameNode = node.childForFieldName("name") ??
+        node.namedChildren.find((child) => child.type === "identifier");
+      if (nameNode && nameNode.type !== "ERROR" && nameNode.text.trim()) {
         symbols.push(
           createDartSymbol(
             extendThroughDartBody(node),
@@ -570,6 +614,107 @@ function parseDartSymbols(source: string, filePath: string): CodeSymbol[] {
 
   visit(tree.rootNode);
   return symbols;
+}
+
+/**
+ * Byte-length-preserving normalizer for Dart 3.8+ null-aware collection/map
+ * elements (e.g. `'key': ?value`, `[?item]`), replacing only the unary `?`
+ * prefix with a single space outside strings/comments so `@sengac/tree-sitter-dart`
+ * parses without AST errors while exact byte offsets and line numbers remain
+ * identical to the original source.
+ */
+export function sanitizeDart38ForTreeSitter(source: string): string {
+  if (!source.includes("?")) {
+    return source;
+  }
+
+  const out = source.split("");
+  const len = source.length;
+  let i = 0;
+  let lastNonWs = "";
+  let changed = false;
+
+  while (i < len) {
+    const c = source[i];
+    const next = source[i + 1];
+
+    // Line comment
+    if (c === "/" && next === "/") {
+      while (i < len && source[i] !== "\n") {
+        i += 1;
+      }
+      continue;
+    }
+
+    // Block comment
+    if (c === "/" && next === "*") {
+      i += 2;
+      while (i < len - 1 && !(source[i] === "*" && source[i + 1] === "/")) {
+        i += 1;
+      }
+      i += 2;
+      continue;
+    }
+
+    // Raw or normal triple-quoted / single-line strings
+    const isRawString = c === "r" && (next === '"' || next === "'") && !/[A-Za-z0-9_$]/.test(lastNonWs);
+    if (isRawString || c === '"' || c === "'") {
+      const quoteIndex = isRawString ? i + 1 : i;
+      const q = source[quoteIndex];
+      const isTriple = source[quoteIndex + 1] === q && source[quoteIndex + 2] === q;
+      i = quoteIndex + (isTriple ? 3 : 1);
+
+      if (isTriple) {
+        while (i < len - 2) {
+          if (!isRawString && source[i] === "\\") {
+            i += 2;
+            continue;
+          }
+          if (source[i] === q && source[i + 1] === q && source[i + 2] === q) {
+            i += 3;
+            break;
+          }
+          i += 1;
+        }
+      } else {
+        while (i < len && source[i] !== "\n") {
+          if (!isRawString && source[i] === "\\") {
+            i += 2;
+            continue;
+          }
+          if (source[i] === q) {
+            i += 1;
+            break;
+          }
+          i += 1;
+        }
+      }
+      lastNonWs = q ?? "";
+      continue;
+    }
+
+    if (
+      c === "?" &&
+      (lastNonWs === ":" || lastNonWs === "," || lastNonWs === "[" || lastNonWs === "{") &&
+      next !== undefined &&
+      next !== "?" &&
+      next !== "." &&
+      next !== "[" &&
+      /[A-Za-z_$'"[{0-9(]/.test(next)
+    ) {
+      out[i] = " ";
+      changed = true;
+      i += 1;
+      continue;
+    }
+
+    if (!/\s/.test(c)) {
+      lastNonWs = c;
+    }
+    i += 1;
+  }
+
+  return changed ? out.join("") : source;
 }
 
 function createDartSymbol(
@@ -680,4 +825,351 @@ function isInsideClass(node: SyntaxNode): boolean {
   }
 
   return false;
+}
+
+function readEdgeServeHandlerName(node: SyntaxNode, filePath: string): string | null {
+  const fnNode = node.childForFieldName("function");
+  if (!fnNode) {
+    return null;
+  }
+  const calleeText = fnNode.text.trim();
+  if (calleeText !== "Deno.serve" && calleeText !== "serve") {
+    return null;
+  }
+
+  const argsNode = node.childForFieldName("arguments");
+  if (!argsNode || argsNode.namedChildren.length === 0) {
+    return null;
+  }
+
+  const normalized = filePath.replace(/\\/g, "/");
+  const edgeMatch = normalized.match(/\/functions\/([^/]+)\/[^/]+$/);
+  if (edgeMatch?.[1]) {
+    return `edge:${edgeMatch[1]}`;
+  }
+
+  const parentDir = basename(dirname(filePath));
+  return parentDir ? `edge:${parentDir}` : calleeText;
+}
+
+type SqlStatementSpan = {
+  text: string;
+  startOffset: number;
+  endOffset: number;
+};
+
+/**
+ * Deterministic PostgreSQL/Supabase SQL symbol extractor supporting tables,
+ * views, functions/RPCs (including SECURITY DEFINER), triggers, RLS policies,
+ * indexes, and pg_cron schedules.
+ */
+export function parseSqlSymbols(source: string, filePath: string): CodeSymbol[] {
+  const symbols: CodeSymbol[] = [];
+  const statements = splitSqlStatements(source);
+
+  for (const statement of statements) {
+    const trimmed = statement.text.trim();
+    if (!trimmed) {
+      continue;
+    }
+
+    const leadingWhitespace = statement.text.length - statement.text.trimStart().length;
+    const startOffset = statement.startOffset + leadingWhitespace;
+    const endOffset = statement.startOffset + statement.text.trimEnd().length;
+    const lineStart = offsetToLine(source, startOffset);
+    const lineEnd = offsetToLine(source, Math.max(startOffset, endOffset - 1));
+
+    const extracted = extractSqlSymbolFromStatement(trimmed);
+    if (!extracted) {
+      continue;
+    }
+
+    symbols.push({
+      name: extracted.name,
+      type: extracted.type,
+      filePath,
+      lineStart,
+      lineEnd,
+      language: "sql",
+      bodyText: trimmed,
+      signatureText: extracted.signatureText
+    });
+  }
+
+  return symbols;
+}
+
+function splitSqlStatements(source: string): SqlStatementSpan[] {
+  const statements: SqlStatementSpan[] = [];
+  let start = 0;
+  let index = 0;
+  let inSingleQuote = false;
+  let inDoubleQuote = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  let dollarTag: string | null = null;
+
+  while (index < source.length) {
+    const char = source[index];
+    const next = source[index + 1];
+
+    if (inLineComment) {
+      if (char === "\n") {
+        inLineComment = false;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (inBlockComment) {
+      if (char === "*" && next === "/") {
+        inBlockComment = false;
+        index += 2;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (dollarTag !== null) {
+      if (source.startsWith(dollarTag, index)) {
+        index += dollarTag.length;
+        dollarTag = null;
+        continue;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (inSingleQuote) {
+      if (char === "'" && next === "'") {
+        index += 2;
+        continue;
+      }
+      if (char === "'") {
+        inSingleQuote = false;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (inDoubleQuote) {
+      if (char === '"' && next === '"') {
+        index += 2;
+        continue;
+      }
+      if (char === '"') {
+        inDoubleQuote = false;
+      }
+      index += 1;
+      continue;
+    }
+
+    if (char === "-" && next === "-") {
+      inLineComment = true;
+      index += 2;
+      continue;
+    }
+
+    if (char === "/" && next === "*") {
+      inBlockComment = true;
+      index += 2;
+      continue;
+    }
+
+    if (char === "'") {
+      inSingleQuote = true;
+      index += 1;
+      continue;
+    }
+
+    if (char === '"') {
+      inDoubleQuote = true;
+      index += 1;
+      continue;
+    }
+
+    if (char === "$") {
+      const match = source.slice(index).match(/^\$[A-Za-z_0-9]*\$/);
+      if (match?.[0]) {
+        dollarTag = match[0];
+        index += dollarTag.length;
+        continue;
+      }
+    }
+
+    if (char === ";") {
+      statements.push({
+        text: source.slice(start, index + 1),
+        startOffset: start,
+        endOffset: index + 1
+      });
+      start = index + 1;
+    }
+
+    index += 1;
+  }
+
+  if (start < source.length) {
+    statements.push({
+      text: source.slice(start),
+      startOffset: start,
+      endOffset: source.length
+    });
+  }
+
+  return statements;
+}
+
+function stripLeadingSqlComments(statement: string): string {
+  let remaining = statement.trimStart();
+  while (true) {
+    if (remaining.startsWith("--")) {
+      const newline = remaining.indexOf("\n");
+      remaining = newline === -1 ? "" : remaining.slice(newline + 1).trimStart();
+      continue;
+    }
+    if (remaining.startsWith("/*")) {
+      const end = remaining.indexOf("*/");
+      remaining = end === -1 ? "" : remaining.slice(end + 2).trimStart();
+      continue;
+    }
+    break;
+  }
+  return remaining;
+}
+
+function cleanSqlIdentifier(raw: string): string {
+  return raw.replace(/"/g, "").trim();
+}
+
+function extractSqlSymbolFromStatement(
+  statement: string
+): { name: string; type: SymbolType; signatureText: string } | null {
+  const cleaned = stripLeadingSqlComments(statement);
+  if (!cleaned) {
+    return null;
+  }
+
+  const funcMatch = cleaned.match(
+    /^CREATE\s+(?:OR\s+REPLACE\s+)?(FUNCTION|PROCEDURE)\s+((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)\s*\(([\s\S]*?)\)/i
+  );
+  if (funcMatch?.[1] && funcMatch[2]) {
+    const kind = funcMatch[1].toUpperCase();
+    const name = cleanSqlIdentifier(funcMatch[2]);
+    const params = compactSignature(funcMatch[3] ?? "");
+    const returnsMatch = cleaned.match(/\bRETURNS\s+([^\n;]+?)(?=\s+(?:LANGUAGE|AS|SECURITY|STABLE|IMMUTABLE|VOLATILE|\$\$)|$)/i);
+    const securityDefiner = /\bSECURITY\s+DEFINER\b/i.test(cleaned) ? " SECURITY DEFINER" : "";
+    const returnsClause = returnsMatch?.[1] ? ` RETURNS ${compactSignature(returnsMatch[1])}` : "";
+    return {
+      name,
+      type: "function",
+      signatureText: `CREATE ${kind} ${name}(${params})${returnsClause}${securityDefiner}`
+    };
+  }
+
+  const tableMatch = cleaned.match(
+    /^CREATE\s+(?:(?:GLOBAL|LOCAL)\s+)?(?:TEMP(?:ORARY)?\s+|UNLOGGED\s+)?TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)/i
+  );
+  if (tableMatch?.[1]) {
+    const name = cleanSqlIdentifier(tableMatch[1]);
+    return {
+      name,
+      type: "class",
+      signatureText: `CREATE TABLE ${name}`
+    };
+  }
+
+  const viewMatch = cleaned.match(
+    /^CREATE\s+(?:OR\s+REPLACE\s+)?(MATERIALIZED\s+)?VIEW\s+(?:IF\s+NOT\s+EXISTS\s+)?((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)/i
+  );
+  if (viewMatch?.[2]) {
+    const prefix = viewMatch[1] ? "MATERIALIZED VIEW" : "VIEW";
+    const name = cleanSqlIdentifier(viewMatch[2]);
+    return {
+      name,
+      type: "class",
+      signatureText: `CREATE ${prefix} ${name}`
+    };
+  }
+
+  const triggerMatch = cleaned.match(
+    /^CREATE\s+(?:OR\s+REPLACE\s+)?(?:CONSTRAINT\s+)?TRIGGER\s+((?:"[^"]+"|[A-Za-z_][\w$]*))[\s\S]*?\bON\s+((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)/i
+  );
+  if (triggerMatch?.[1] && triggerMatch[2]) {
+    const name = cleanSqlIdentifier(triggerMatch[1]);
+    const table = cleanSqlIdentifier(triggerMatch[2]);
+    const execMatch = cleaned.match(/\bEXECUTE\s+(?:FUNCTION|PROCEDURE)\s+((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)/i);
+    const handler = execMatch?.[1] ? ` -> ${cleanSqlIdentifier(execMatch[1])}()` : "";
+    return {
+      name,
+      type: "function",
+      signatureText: `CREATE TRIGGER ${name} ON ${table}${handler}`
+    };
+  }
+
+  const policyMatch = cleaned.match(
+    /^CREATE\s+POLICY\s+("[^"]+"|[A-Za-z_][\w$]*)\s+ON\s+((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)/i
+  );
+  if (policyMatch?.[1] && policyMatch[2]) {
+    const policyName = cleanSqlIdentifier(policyMatch[1]);
+    const table = cleanSqlIdentifier(policyMatch[2]);
+    const forMatch = cleaned.match(/\bFOR\s+(ALL|SELECT|INSERT|UPDATE|DELETE)\b/i);
+    const action = forMatch?.[1] ? ` FOR ${forMatch[1].toUpperCase()}` : "";
+    return {
+      name: `policy:${policyName}`,
+      type: "function",
+      signatureText: `CREATE POLICY "${policyName}" ON ${table}${action}`
+    };
+  }
+
+  const rlsMatch = cleaned.match(
+    /^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)\s+(ENABLE|FORCE)\s+ROW\s+LEVEL\s+SECURITY\b/i
+  );
+  if (rlsMatch?.[1] && rlsMatch[2]) {
+    const table = cleanSqlIdentifier(rlsMatch[1]);
+    return {
+      name: `${table}.rls`,
+      type: "method",
+      signatureText: `ALTER TABLE ${table} ${rlsMatch[2].toUpperCase()} ROW LEVEL SECURITY`
+    };
+  }
+
+  const indexMatch = cleaned.match(
+    /^CREATE\s+(?:UNIQUE\s+)?INDEX\s+(?:CONCURRENTLY\s+)?(?:IF\s+NOT\s+EXISTS\s+)?((?:"[^"]+"|[A-Za-z_][\w$]*))\s+ON\s+(?:ONLY\s+)?((?:"[^"]+"|[A-Za-z_][\w$]*)(?:\.(?:"[^"]+"|[A-Za-z_][\w$]*))?)/i
+  );
+  if (indexMatch?.[1] && indexMatch[2]) {
+    const name = cleanSqlIdentifier(indexMatch[1]);
+    const table = cleanSqlIdentifier(indexMatch[2]);
+    return {
+      name,
+      type: "method",
+      signatureText: `CREATE INDEX ${name} ON ${table}`
+    };
+  }
+
+  const cronMatch = cleaned.match(
+    /\bcron\.schedule\s*\(\s*'([^']+)'\s*,\s*'([^']+)'/i
+  );
+  if (cronMatch?.[1]) {
+    const jobName = cronMatch[1].trim();
+    const schedule = cronMatch[2]?.trim() ?? "";
+    return {
+      name: `cron:${jobName}`,
+      type: "function",
+      signatureText: `cron.schedule('${jobName}', '${schedule}')`
+    };
+  }
+
+  return null;
+}
+
+function offsetToLine(source: string, offset: number): number {
+  let line = 1;
+  for (let i = 0; i < offset && i < source.length; i += 1) {
+    if (source[i] === "\n") {
+      line += 1;
+    }
+  }
+  return line;
 }

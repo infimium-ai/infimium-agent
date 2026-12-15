@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 
+import { canonicalizePathCase } from "../paths.js";
 import { createVectorClient } from "../vector-store.js";
 import { DEFAULT_OLLAMA_HOST } from "./query-local-docs.js";
 import {
@@ -109,7 +110,7 @@ export class CodeSearchTool {
   private readonly retryConfig: RetryConfig | undefined;
 
   constructor(options: CodeSearchOptions) {
-    this.codebasePath = options.codebasePath ? resolve(options.codebasePath) : null;
+    this.codebasePath = options.codebasePath ? canonicalizePathCase(options.codebasePath) : null;
     this.ollamaHost = options.ollamaHost ?? DEFAULT_OLLAMA_HOST;
     this.vectorClient = options.vectorClient ?? createVectorClient();
     this.retryConfig = options.retryConfig;

@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { relative, resolve } from "node:path";
 
 import { DEP_GRAPH_DB_PATH } from "../indexer/dep-graph.js";
+import { canonicalizePathCase } from "../paths.js";
 import {
   findWorkspaceProject,
   isPathWithin,
@@ -34,9 +35,39 @@ export type HttpRouteResult = {
   framework: string;
 };
 
+export type DepGraphFormat = "detailed" | "compact";
+export type DepGraphScope = "symbol" | "project";
+
+export type ProjectGraphFileSummary = {
+  filePath: string;
+  symbolCount: number;
+  importedByCount: number;
+  importsCount: number;
+  sampleSymbols: string[];
+};
+
+export type ProjectGraphEdge = {
+  from: string;
+  to: string;
+};
+
+export type ProjectGraphSummary = {
+  totalFiles: number;
+  totalSymbols: number;
+  totalImportEdges: number;
+  totalRoutes: number;
+  topFiles: ProjectGraphFileSummary[];
+  edges: ProjectGraphEdge[];
+  routes: HttpRouteResult[];
+};
+
 type DepGraphToolOptions = {
   sqlitePath?: string;
   codebasePath?: string | null;
+  format?: DepGraphFormat;
+  scope?: DepGraphScope;
+  maxItems?: number;
+  includeWorkspace?: boolean;
 };
 
 type SymbolLocationRow = {
@@ -69,7 +100,7 @@ export class DepGraphTool {
 
   constructor(options: DepGraphToolOptions = {}) {
     this.sqlitePath = options.sqlitePath ?? DEP_GRAPH_DB_PATH;
-    this.codebasePath = options.codebasePath ? resolve(options.codebasePath) : null;
+    this.codebasePath = options.codebasePath ? canonicalizePathCase(options.codebasePath) : null;
     const workspace = this.codebasePath
       ? loadWorkspaceForProject(this.codebasePath)
       : null;
@@ -101,6 +132,117 @@ export class DepGraphTool {
       calledBy: this.findCalledBy(symbol),
       calls: this.findCalls(symbol),
       routes: this.findRoutes(symbol)
+    };
+  }
+
+  /**
+   * Build a bounded, project-scoped dependency overview directly from SQLite
+   * so agents can orient across a repository in a single compact call (~2-5 KB).
+   */
+  queryProjectGraph(maxItems: number = 25, includeWorkspace: boolean = false): ProjectGraphSummary {
+    const cap = Math.max(1, Math.min(100, Math.trunc(maxItems)));
+    const db = this.getDb();
+    const isInScope = (filePath: string): boolean => {
+      if (!includeWorkspace && this.codebasePath) {
+        return isPathWithin(filePath, this.codebasePath);
+      }
+      return this.isKnownProjectPath(filePath);
+    };
+
+    const symbolRows = db
+      .prepare("SELECT symbol_name, file_path FROM symbol_locations ORDER BY file_path, line_start")
+      .all() as Array<{ symbol_name?: unknown; file_path?: unknown }>;
+
+    const symbolsByFile = new Map<string, string[]>();
+    let totalSymbols = 0;
+    for (const row of symbolRows) {
+      if (typeof row.symbol_name !== "string" || typeof row.file_path !== "string") {
+        continue;
+      }
+      if (!isInScope(row.file_path)) {
+        continue;
+      }
+      totalSymbols += 1;
+      const list = symbolsByFile.get(row.file_path) ?? [];
+      list.push(row.symbol_name);
+      symbolsByFile.set(row.file_path, list);
+    }
+
+    const importRows = db
+      .prepare("SELECT source_file, imported_file FROM file_imports ORDER BY source_file, imported_file")
+      .all() as Array<{ source_file?: unknown; imported_file?: unknown }>;
+
+    const importsCountByFile = new Map<string, number>();
+    const importedByCountByFile = new Map<string, number>();
+    const validEdges: ProjectGraphEdge[] = [];
+    const allFiles = new Set<string>(symbolsByFile.keys());
+
+    for (const row of importRows) {
+      if (typeof row.source_file !== "string" || typeof row.imported_file !== "string") {
+        continue;
+      }
+      if (!isInScope(row.source_file) || !isInScope(row.imported_file)) {
+        continue;
+      }
+      allFiles.add(row.source_file);
+      allFiles.add(row.imported_file);
+      importsCountByFile.set(row.source_file, (importsCountByFile.get(row.source_file) ?? 0) + 1);
+      importedByCountByFile.set(
+        row.imported_file,
+        (importedByCountByFile.get(row.imported_file) ?? 0) + 1
+      );
+      validEdges.push({ from: row.source_file, to: row.imported_file });
+    }
+
+    const routeRows = db
+      .prepare(
+        `SELECT method, route_path, file_path, line_start, framework
+         FROM http_routes ORDER BY file_path, line_start`
+      )
+      .all()
+      .map(parseHttpRouteRow)
+      .filter((row): row is HttpRouteRow => row !== null)
+      .filter((row) => isInScope(row.file_path));
+
+    const fileSummaries: ProjectGraphFileSummary[] = [...allFiles]
+      .map((filePath) => {
+        const symbols = symbolsByFile.get(filePath) ?? [];
+        return {
+          filePath,
+          symbolCount: symbols.length,
+          importedByCount: importedByCountByFile.get(filePath) ?? 0,
+          importsCount: importsCountByFile.get(filePath) ?? 0,
+          sampleSymbols: symbols.slice(0, 4)
+        };
+      })
+      .sort((a, b) => {
+        const scoreDiff =
+          (b.importedByCount * 3 + b.importsCount + b.symbolCount) -
+          (a.importedByCount * 3 + a.importsCount + a.symbolCount);
+        return scoreDiff !== 0 ? scoreDiff : a.filePath.localeCompare(b.filePath);
+      });
+
+    const topFileSet = new Set(fileSummaries.slice(0, cap).map((entry) => entry.filePath));
+    const prioritizedEdges = [...validEdges].sort((a, b) => {
+      const aScore = (topFileSet.has(a.from) ? 1 : 0) + (topFileSet.has(a.to) ? 1 : 0);
+      const bScore = (topFileSet.has(b.from) ? 1 : 0) + (topFileSet.has(b.to) ? 1 : 0);
+      return bScore - aScore;
+    });
+
+    return {
+      totalFiles: allFiles.size,
+      totalSymbols,
+      totalImportEdges: validEdges.length,
+      totalRoutes: routeRows.length,
+      topFiles: fileSummaries.slice(0, cap),
+      edges: prioritizedEdges.slice(0, cap),
+      routes: routeRows.slice(0, cap).map((row) => ({
+        method: row.method,
+        path: row.route_path,
+        filePath: row.file_path,
+        lineStart: row.line_start,
+        framework: row.framework
+      }))
     };
   }
 
@@ -283,14 +425,107 @@ export function formatDepGraphResult(
   ].join("\n");
 }
 
+export function formatDepGraphCompact(
+  result: DepGraphResult,
+  codebasePath?: string | null,
+  maxItems: number = 20
+): string {
+  const cap = Math.max(1, Math.min(100, Math.trunc(maxItems)));
+  const definedIn = result.definedIn
+    ? displayPath(result.definedIn, codebasePath)
+    : "Not found";
+  const formatCapped = (items: string[]): string => {
+    if (items.length === 0) return "none";
+    const shown = items.slice(0, cap);
+    const remaining = items.length - shown.length;
+    return remaining > 0 ? `${shown.join(", ")} (+${remaining} more)` : shown.join(", ");
+  };
+
+  return [
+    `symbol: ${result.symbol}`,
+    `defined_in: ${definedIn}`,
+    `imported_by (${result.importedBy.length}): ${formatCapped(
+      result.importedBy.map((filePath) => displayPath(filePath, codebasePath))
+    )}`,
+    `imports (${result.imports.length}): ${formatCapped(
+      result.imports.map((filePath) => displayPath(filePath, codebasePath))
+    )}`,
+    `called_by (${result.calledBy.length}): ${formatCapped(
+      result.calledBy.map((call) => `${call.symbol}@${displayPath(call.filePath, codebasePath)}:${call.lineStart}`)
+    )}`,
+    `calls (${result.calls.length}): ${formatCapped(
+      result.calls.map((call) => `${call.symbol}:${call.lineStart}`)
+    )}`,
+    `routes (${result.routes.length}): ${formatCapped(
+      result.routes.map((route) => `${route.method} ${route.path} (${route.framework})`)
+    )}`
+  ].join("\n");
+}
+
+export function formatProjectGraphCompact(
+  summary: ProjectGraphSummary,
+  codebasePath?: string | null
+): string {
+  const lines: string[] = [
+    `project_graph: files=${summary.totalFiles} symbols=${summary.totalSymbols} edges=${summary.totalImportEdges} routes=${summary.totalRoutes}`
+  ];
+
+  if (summary.topFiles.length > 0) {
+    lines.push("", `nodes (${summary.topFiles.length}/${summary.totalFiles}):`);
+    for (const file of summary.topFiles) {
+      const shownPath = displayPath(file.filePath, codebasePath);
+      const syms = file.sampleSymbols.length > 0 ? ` [${file.sampleSymbols.join(", ")}]` : "";
+      lines.push(
+        `  - ${shownPath} (in:${file.importedByCount} out:${file.importsCount} syms:${file.symbolCount})${syms}`
+      );
+    }
+  }
+
+  if (summary.edges.length > 0) {
+    lines.push("", `edges (${summary.edges.length}/${summary.totalImportEdges}):`);
+    for (const edge of summary.edges) {
+      lines.push(`  - ${displayPath(edge.from, codebasePath)} -> ${displayPath(edge.to, codebasePath)}`);
+    }
+  }
+
+  if (summary.routes.length > 0) {
+    lines.push("", `routes (${summary.routes.length}/${summary.totalRoutes}):`);
+    for (const route of summary.routes) {
+      lines.push(
+        `  - ${route.method} ${route.path} -> ${displayPath(route.filePath, codebasePath)}:${route.lineStart} (${route.framework})`
+      );
+    }
+  }
+
+  if (summary.totalFiles === 0) {
+    lines.push("", "No indexed graph data found. Run: infimium index");
+  }
+
+  return lines.join("\n");
+}
+
 export function runDepGraph(
   symbolName: string,
   options: DepGraphToolOptions = {}
 ): string {
   const tool = new DepGraphTool(options);
+  const scope = options.scope ?? (symbolName.trim() === "" || symbolName.trim() === "*" ? "project" : "symbol");
+  const maxItems = options.maxItems ?? 25;
 
   try {
-    return formatDepGraphResult(tool.query(symbolName), options.codebasePath);
+    if (scope === "project") {
+      return formatProjectGraphCompact(
+        tool.queryProjectGraph(maxItems, options.includeWorkspace ?? false),
+        options.codebasePath
+      );
+    }
+
+    const result = tool.query(symbolName);
+    if (options.format === "compact") {
+      return formatDepGraphCompact(result, options.codebasePath, maxItems);
+    }
+
+    return formatDepGraphResult(result, options.codebasePath);
   } finally {
     tool.close();
   }

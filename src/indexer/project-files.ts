@@ -1,8 +1,53 @@
 import { existsSync, realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { extname, relative, resolve, sep } from "node:path";
+import { basename, extname, relative, resolve, sep } from "node:path";
 
 import createIgnore, { type Ignore } from "ignore";
+
+export const CODE_FILE_GLOB =
+  "**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs,py,dart,go,rs,java,cs,rb,php,sql}";
+
+export const DOC_FILE_GLOB = "**/*.{md,txt,pdf,html}";
+
+export const MOBILE_AND_PROJECT_CONFIG_GLOBS = [
+  "**/pubspec.yaml",
+  "**/AndroidManifest.xml",
+  "**/Info.plist",
+  "**/*.entitlements",
+  "**/build.gradle",
+  "**/build.gradle.kts",
+  "**/settings.gradle",
+  "**/settings.gradle.kts",
+  "**/Podfile",
+  "**/supabase/config.toml"
+] as const;
+
+const DOC_EXTENSIONS = new Set([".md", ".txt", ".pdf", ".html"]);
+const CONFIG_FILENAMES = new Set([
+  "pubspec.yaml",
+  "androidmanifest.xml",
+  "info.plist",
+  "build.gradle",
+  "build.gradle.kts",
+  "settings.gradle",
+  "settings.gradle.kts",
+  "podfile"
+]);
+
+export function isSupportedDocOrConfigFile(filePath: string): boolean {
+  const ext = extname(filePath).toLowerCase();
+  if (DOC_EXTENSIONS.has(ext) || ext === ".entitlements") {
+    return true;
+  }
+
+  const lowerBase = basename(filePath).toLowerCase();
+  if (CONFIG_FILENAMES.has(lowerBase)) {
+    return true;
+  }
+
+  const normalized = filePath.split(sep).join("/").toLowerCase();
+  return normalized.endsWith("/supabase/config.toml") || normalized === "supabase/config.toml";
+}
 
 const COMMON_IGNORE_GLOBS = [
   "**/.git/**",

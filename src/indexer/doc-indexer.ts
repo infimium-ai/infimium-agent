@@ -13,18 +13,21 @@ import {
   type VectorMetadata
 } from "../vector-store.js";
 import type { Config } from "../config.js";
-import { dataPath } from "../paths.js";
+import { canonicalizePathCase, dataPath } from "../paths.js";
 import {
   createProjectFilePolicy,
-  filterProjectFiles
+  DOC_FILE_GLOB,
+  filterProjectFiles,
+  isSupportedDocOrConfigFile,
+  MOBILE_AND_PROJECT_CONFIG_GLOBS
 } from "./project-files.js";
 import { splitText } from "./text-splitter.js";
 
 const COLLECTION_NAME = "infimium_docs";
 const OLLAMA_EMBEDDING_MODEL = "nomic-embed-text";
 const DOC_INDEX_SCHEMA_VERSION = 3;
+const MAX_EMBED_CHARS = 4000;
 const SQLITE_DB_PATH = dataPath("infimium_docs.db");
-const SUPPORTED_EXTENSIONS = new Set([".md", ".txt", ".pdf", ".html"]);
 
 type DocMetadata = VectorMetadata & {
   filePath: string;
@@ -79,7 +82,7 @@ export class DocIndexer {
     dirPath: string,
     onProgress?: (progress: IndexProgress) => void
   ): Promise<IndexStats> {
-    const rootPath = resolve(dirPath);
+    const rootPath = canonicalizePathCase(dirPath);
     const collection = await this.getCollection();
     const filePaths = await this.findDocumentFiles(rootPath);
     const stats: IndexStats = {
@@ -150,7 +153,7 @@ export class DocIndexer {
 
   private async findDocumentFiles(rootPath: string): Promise<string[]> {
     const policy = await createProjectFilePolicy(rootPath);
-    const matches = await glob("**/*.{md,txt,pdf,html}", {
+    const matches = await glob([DOC_FILE_GLOB, ...MOBILE_AND_PROJECT_CONFIG_GLOBS], {
       cwd: policy.rootPath,
       absolute: true,
       nodir: true,
@@ -159,7 +162,9 @@ export class DocIndexer {
     });
 
     return filterProjectFiles(
-      matches.filter((filePath) => SUPPORTED_EXTENSIONS.has(extname(filePath).toLowerCase())),
+      [...new Set(matches.map(canonicalizePathCase))].filter((filePath) =>
+        isSupportedDocOrConfigFile(filePath)
+      ),
       policy
     );
   }
@@ -264,12 +269,14 @@ export class DocIndexer {
   }
 
   private async embedChunk(chunkText: string): Promise<number[]> {
+    const promptText =
+      chunkText.length > MAX_EMBED_CHARS ? chunkText.slice(0, MAX_EMBED_CHARS) : chunkText;
     const response = await fetch(`${this.ollamaHost}/api/embeddings`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: OLLAMA_EMBEDDING_MODEL,
-        prompt: chunkText
+        prompt: promptText
       })
     });
 
@@ -294,7 +301,7 @@ export class DocIndexer {
 
     const content = await readFile(filePath, "utf8");
     if (extension === ".html") {
-      return load(content)("body").text().replace(/\s+/g, " ").trim();
+      return extractHtmlDocumentText(content);
     }
 
     return content;
@@ -331,6 +338,43 @@ export class DocIndexer {
   private initializeDb(): void {
     this.getDb();
   }
+}
+
+function extractHtmlDocumentText(content: string): string {
+  const $ = load(content);
+  const bodyText = $("body").text().replace(/\s+/g, " ").trim();
+  if (bodyText) {
+    return bodyText;
+  }
+
+  // SPA / Flutter web/index.html shells keep meaningful configuration in <head> and <script src>.
+  const parts: string[] = [];
+  const title = $("title").text().replace(/\s+/g, " ").trim();
+  if (title) {
+    parts.push(`Title: ${title}`);
+  }
+  $("meta").each((_, el) => {
+    const name = $(el).attr("name") ?? $(el).attr("property") ?? "";
+    const metaContent = $(el).attr("content") ?? "";
+    if (name && metaContent) {
+      parts.push(`meta[${name}]: ${metaContent}`);
+    }
+  });
+  $("link").each((_, el) => {
+    const rel = $(el).attr("rel") ?? "";
+    const href = $(el).attr("href") ?? "";
+    if (rel && href) {
+      parts.push(`link[${rel}]: ${href}`);
+    }
+  });
+  $("script[src]").each((_, el) => {
+    const src = $(el).attr("src") ?? "";
+    if (src) {
+      parts.push(`script: ${src}`);
+    }
+  });
+
+  return parts.length > 0 ? parts.join("\n") : content.trim();
 }
 
 async function readPdf(filePath: string): Promise<string> {

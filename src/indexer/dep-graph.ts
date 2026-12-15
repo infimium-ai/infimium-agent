@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, extname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
 
 import { glob } from "glob";
 import Parser, { type Language, type SyntaxNode } from "tree-sitter";
@@ -10,11 +10,16 @@ import TypeScriptGrammars from "tree-sitter-typescript";
 import DartParser, { type SyntaxNode as DartSyntaxNode } from "@sengac/tree-sitter";
 import Dart from "@sengac/tree-sitter-dart";
 
-import { dataPath } from "../paths.js";
+import { canonicalizePathCase, dataPath } from "../paths.js";
 import { createVectorClient } from "../vector-store.js";
-import { CodeParser, type CodeSymbol } from "./code-parser.js";
+import {
+  CodeParser,
+  sanitizeDart38ForTreeSitter,
+  type CodeSymbol
+} from "./code-parser.js";
 import { DynamicGrammarLoader } from "./dynamic-grammar.js";
 import {
+  CODE_FILE_GLOB,
   createProjectFilePolicy,
   filterProjectFiles
 } from "./project-files.js";
@@ -24,11 +29,11 @@ const CODE_COLLECTION_NAME = "infimium_code";
 export const DEP_GRAPH_DB_PATH = dataPath("infimium.db");
 const require = createRequire(import.meta.url);
 const { tsx, typescript } = TypeScriptGrammars;
-const JS_EXTENSIONS = new Set([".js", ".jsx", ".mjs"]);
-const TS_EXTENSIONS = new Set([".ts", ".tsx"]);
+const JS_EXTENSIONS = new Set([".js", ".jsx", ".mjs", ".cjs"]);
+const TS_EXTENSIONS = new Set([".ts", ".tsx", ".mts", ".cts"]);
 const PY_EXTENSIONS = new Set([".py"]);
 const DART_EXTENSIONS = new Set([".dart"]);
-const RESOLVE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".py", ".dart", ".go", ".rs", ".java"];
+const RESOLVE_EXTENSIONS = [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".py", ".dart", ".go", ".rs", ".java", ".cs", ".rb", ".php", ".sql"];
 const INDEX_FILES = ["index.ts", "index.tsx", "index.js", "index.jsx", "__init__.py", "index.dart", "main.go", "lib.rs"];
 const CALL_KEYWORDS = new Set([
   "if", "for", "while", "switch", "catch", "function", "return", "typeof", "sizeof",
@@ -84,7 +89,7 @@ export class DepGraphBuilder {
   ) {}
 
   async buildGraph(dirPath: string): Promise<void> {
-    const rootPath = resolve(dirPath);
+    const rootPath = canonicalizePathCase(dirPath);
     const files = await findCodeFiles(rootPath);
     const dartPackageRoots = readDartPackageRoots(rootPath);
 
@@ -161,8 +166,14 @@ export class DepGraphBuilder {
   }
 
   private deleteRowsForRoot(tableName: "symbol_calls" | "http_routes", column: string, rootPath: string): void {
-    this.getDb()
-      .prepare(`DELETE FROM ${tableName} WHERE ${column} = ? OR ${column} LIKE ?`)
+    const db = this.getDb();
+    if (process.platform === "darwin" || process.platform === "win32") {
+      const lowerRoot = rootPath.toLowerCase();
+      db.prepare(`DELETE FROM ${tableName} WHERE LOWER(${column}) = ? OR LOWER(${column}) LIKE ?`)
+        .run(lowerRoot, `${lowerRoot}/%`);
+      return;
+    }
+    db.prepare(`DELETE FROM ${tableName} WHERE ${column} = ? OR ${column} LIKE ?`)
       .run(rootPath, `${rootPath}/%`);
   }
 
@@ -333,6 +344,14 @@ function findImplementationStart(bodyText: string, language: CodeSymbol["languag
     const newline = bodyText.indexOf("\n");
     return newline === -1 ? bodyText.length : newline + 1;
   }
+  if (language === "sql") {
+    const dollarStart = bodyText.indexOf("$$");
+    if (dollarStart !== -1) {
+      return dollarStart + 2;
+    }
+    const execIndex = bodyText.search(/\bEXECUTE\s+(?:FUNCTION|PROCEDURE)\b/i);
+    return execIndex !== -1 ? execIndex : bodyText.length;
+  }
   const arrow = bodyText.indexOf("=>");
   const brace = bodyText.indexOf("{");
   const candidates = [arrow === -1 ? null : arrow + 2, brace === -1 ? null : brace + 1]
@@ -357,11 +376,38 @@ export function extractHttpRoutes(
 ): HttpRouteRecord[] {
   const routes: HttpRouteRecord[] = [];
   collectCallStyleRoutes(source, filePath, symbols, routes);
+  collectEdgeFunctionRoutes(source, filePath, symbols, routes);
   collectDecoratorRoutes(source, filePath, symbols, routes);
   collectJavaRoutes(source, filePath, symbols, routes);
   collectGoRoutes(source, filePath, symbols, routes);
   collectRustRoutes(source, filePath, symbols, routes);
   return routes;
+}
+
+function collectEdgeFunctionRoutes(
+  source: string,
+  filePath: string,
+  symbols: CodeSymbol[],
+  routes: HttpRouteRecord[]
+): void {
+  const pattern = /\b(?:Deno\.)?serve\s*\(/g;
+  const normalized = filePath.replace(/\\/g, "/");
+  const edgeMatch = normalized.match(/\/functions\/([^/]+)\/[^/]+$/);
+  for (const match of source.matchAll(pattern)) {
+    const lineStart = lineAtOffset(source, match.index ?? 0);
+    const edgeName = edgeMatch?.[1] ?? basename(dirname(filePath));
+    const handlerSymbol =
+      symbolAtLine(symbols, lineStart)?.name ??
+      (edgeName ? `edge:${edgeName}` : "Deno.serve");
+    routes.push({
+      method: "ANY",
+      path: edgeMatch?.[1] ? `/functions/v1/${edgeMatch[1]}` : `/${edgeName || "serve"}`,
+      handlerSymbol,
+      filePath,
+      lineStart,
+      framework: edgeMatch ? "supabase-edge" : "deno"
+    });
+  }
 }
 
 function collectCallStyleRoutes(
@@ -486,7 +532,7 @@ function countNewlines(value: string): number {
 
 async function findCodeFiles(rootPath: string): Promise<string[]> {
   const policy = await createProjectFilePolicy(rootPath);
-  const matches = await glob("**/*.{ts,tsx,js,jsx,py,dart,go,rs,java}", {
+  const matches = await glob(CODE_FILE_GLOB, {
     cwd: policy.rootPath,
     absolute: true,
     nodir: true,
@@ -498,7 +544,7 @@ async function findCodeFiles(rootPath: string): Promise<string[]> {
     ]
   });
 
-  return filterProjectFiles(matches, policy);
+  return filterProjectFiles(matches.map(canonicalizePathCase), policy);
 }
 
 export async function extractImportsAsync(filePath: string, dynamicGrammars: DynamicGrammarLoader): Promise<string[]> {
@@ -519,7 +565,7 @@ export async function extractImportsAsync(filePath: string, dynamicGrammars: Dyn
       const parser = new Parser();
       parser.setLanguage(loadLanguage(filePath, language));
       const tree = parser.parse(source);
-      if (!tree || tree.rootNode.hasError) {
+      if (!tree) {
         return [];
       }
       return collectImports(tree.rootNode, language);
@@ -531,7 +577,7 @@ export async function extractImportsAsync(filePath: string, dynamicGrammars: Dyn
           const parser = new WasmParser();
           parser.setLanguage(grammar);
           const tree = parser.parse(source);
-          if (!tree || tree.rootNode.hasError) {
+          if (!tree) {
             return [];
           }
           console.error(`Info: native tree-sitter failed for imports in ${filePath}, fell back to WASM parser successfully.`);
@@ -618,30 +664,48 @@ function collectImports(rootNode: SyntaxNode, language: CodeLanguage): string[] 
 
 function extractDartImports(filePath: string): string[] {
   const source = readFileSync(filePath, "utf8");
-  const parser = new DartParser();
-  parser.setLanguage(Dart);
-  const tree = parser.parse(source);
-  if (tree.rootNode.hasError) {
-    return [];
-  }
-
-  const imports: string[] = [];
-  function visit(node: DartSyntaxNode): void {
-    if (node.type === "library_import" || node.type === "library_export") {
-      const uri = findDartStringLiteral(node);
-      if (uri) {
-        imports.push(unquote(uri));
+  const imports = new Set<string>();
+  try {
+    const parser = new DartParser();
+    parser.setLanguage(Dart);
+    let tree = parser.parse(source);
+    if (tree.rootNode.hasError) {
+      const sanitized = sanitizeDart38ForTreeSitter(source);
+      if (sanitized !== source) {
+        tree = parser.parse(sanitized);
       }
-      return;
     }
 
-    for (const child of node.namedChildren) {
-      visit(child);
+    function visit(node: DartSyntaxNode): void {
+      if (node.startIndex === node.endIndex) {
+        return;
+      }
+      if (node.type === "library_import" || node.type === "library_export") {
+        const uri = findDartStringLiteral(node);
+        if (uri) {
+          imports.add(unquote(uri));
+        }
+        return;
+      }
+
+      for (const child of node.namedChildren) {
+        visit(child);
+      }
+    }
+
+    visit(tree.rootNode);
+  } catch {
+    // Fall through to regex extraction below so Dart 3 syntax never drops import edges.
+  }
+
+  // Fallback / supplement for Dart 3 files where a directive sits near an AST error or uses `part`.
+  for (const match of source.matchAll(/^\s*(?:import|export|part)\s+['"]([^'"]+)['"]/gm)) {
+    if (match[1]) {
+      imports.add(match[1]);
     }
   }
 
-  visit(tree.rootNode);
-  return imports;
+  return [...imports];
 }
 
 function findDartStringLiteral(node: DartSyntaxNode): string | null {
@@ -729,7 +793,8 @@ export function resolveImport(
 }
 
 function resolveExistingImport(basePath: string): string | null {
-  return buildImportCandidates(basePath).find((candidate) => existsSync(candidate)) ?? null;
+  const found = buildImportCandidates(basePath).find((candidate) => existsSync(candidate)) ?? null;
+  return found ? canonicalizePathCase(found) : null;
 }
 
 function buildImportCandidates(basePath: string): string[] {
@@ -778,6 +843,14 @@ function readDartPackageName(rootPath: string): string | null {
 }
 
 function isWithinRoot(filePath: string, rootPath: string): boolean {
-  const relativePath = relative(rootPath, filePath);
+  const compareFile =
+    process.platform === "darwin" || process.platform === "win32"
+      ? filePath.toLowerCase()
+      : filePath;
+  const compareRoot =
+    process.platform === "darwin" || process.platform === "win32"
+      ? rootPath.toLowerCase()
+      : rootPath;
+  const relativePath = relative(compareRoot, compareFile);
   return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
 }

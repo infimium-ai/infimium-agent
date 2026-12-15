@@ -300,9 +300,9 @@ Navigate to **Token Economics** to see actual token differentials calculated acr
 | `get-context` | `infimium get-context [--refresh]` | Outputs the complete tri-zonal context layer (`layer.md`). |
 | `code-search` | `infimium code-search "<query>"` | Semantically searches code and returns symbol signatures. |
 | `expand-symbol` | `infimium expand-symbol "<symbol>"` | Retrieves the full implementation for an indexed symbol. |
-| `dep-graph` | `infimium dep-graph "<symbol>"` | Displays callers, callees, imports, and HTTP routes. |
-| `docs-search` | `infimium docs-search "<query>"` | Semantically searches local documentation (md, txt, pdf, html). |
-| `plan` | `infimium plan "<task>" [--dry-run]` | Generates an implementation plan grounded in repository context. |
+| `dep-graph` | `infimium dep-graph "<symbol>" [--compact]` / `--project` | Displays callers, callees, imports, HTTP/Edge routes, or a compact project-wide graph. |
+| `docs-search` | `infimium docs-search "<query>"` | Semantically searches local docs & mobile/Supabase configs (md, txt, pdf, html, pubspec, plist, gradle, manifest). |
+| `plan` | `infimium plan "<task>" [--dry-run] [--max-tokens N]` | Generates a token-budgeted implementation plan grounded in repository context. |
 | `playground` | `infimium playground` | Launches the local interactive web dashboard. |
 | `workspace` | `infimium workspace` | Manages federated multi-project workspaces. |
 | `telemetry` | `infimium telemetry [on\|off]` | Enables or disables anonymous privacy-safe lifecycle telemetry. |
@@ -321,10 +321,10 @@ When Infimium runs as an MCP server (`infimium serve`), it provides these 13 too
 | `infimium_issue` | Raises any user-defined issue, bug report, feature request, or feedback item through the AI agent. | `title`, `description`, `category` (`bug`\|`feature`\|`enhancement`\|`question`\|`feedback`\|`docs`\|`other`), `severity`, `dry_run`, `action` (`create`\|`list`) |
 | `semantic_code_search` | Finds code symbols by natural language meaning. | `query` (string), `limit` (number) |
 | `expand_symbol` | Fetches full source implementation for a given symbol. | `symbol_name` (string), `file_path` (string) |
-| `dep_graph` | Inspects callers, callees, imports, and API routes. | `symbol_name` (string) |
-| `query_local_docs` | Searches Markdown, text, HTML, and PDF documentation. | `query` (string) |
+| `dep_graph` | Inspects callers, callees, imports, HTTP/Edge routes, or a compact project graph (~2–6 KB). | `symbol_name` (string), `scope` (`symbol`\|`project`), `format` (`detailed`\|`compact`), `max_items` (number) |
+| `query_local_docs` | Searches Markdown, text, HTML, PDF docs, and mobile/Supabase configs (`pubspec.yaml`, `Info.plist`, `AndroidManifest.xml`, `build.gradle*`, `supabase/config.toml`). | `query` (string) |
 | `project_memory` | Manages active scratchpads, completes sessions, or queries ledger. | `action` (`resume`\|`remember`\|`complete`\|`search`\|`ledger`), `summary`, `task` |
-| `plan` | Generates a verified implementation plan for a task. | `task` (string), `dry_run` (boolean) |
+| `plan` | Generates a token-budgeted implementation plan for a task. | `task` (string), `dry_run` (boolean), `max_context_tokens` (number) |
 | `web_search` | Performs external web searches *(optional, requires Tinyfish API key)*. | `query` (string) |
 | `fetch_url` | Converts web pages to clean Markdown context. | `url` (string) |
 | `shell` | Executes sandboxed, allowlisted terminal commands with timeouts. | `command` (string), `args` (array) |
@@ -353,8 +353,9 @@ infimium index --yes --no-playground
 - **Embedded SQLite:** Fast local database running in WAL mode for vectors, graphs, checkpoints, and memory. Zero Docker or external database services required.
 - **Tree-sitter AST Extraction:** Native and WASM parsers extract symbols, signatures, docstrings, imports, and call sites.
 - **Supported Languages:**
-  - **Bundled:** TypeScript, JavaScript, Python, Dart.
+  - **Bundled:** TypeScript, JavaScript, Python, Dart (including Dart 3.8+ null-aware elements), PostgreSQL/Supabase SQL.
   - **Dynamic WASM:** Go, Rust, Java, Ruby, PHP, C#.
+  - **Docs & Mobile Configs:** Markdown, Text, PDF, HTML (including SPA/Flutter shells), `pubspec.yaml`, `AndroidManifest.xml`, `Info.plist`, `build.gradle*`, `Podfile`, `*.entitlements`, `supabase/config.toml`.
 - **Boundary-Aware Chunking:** Documentation indexing respects Markdown headings, code blocks, and paragraph boundaries.
 - **Ignore Rules:** Honors `.gitignore`, `.infimiumignore`, and built-in rules (excluding `node_modules`, build outputs, binaries, and caches).
 

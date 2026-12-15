@@ -89,7 +89,10 @@ type ExpandSymbolArguments = {
 };
 
 type DepGraphArguments = {
-  symbol_name: string;
+  symbol_name?: string;
+  scope?: "symbol" | "project";
+  format?: "detailed" | "compact";
+  max_items?: number;
   project_path?: string;
 };
 
@@ -100,6 +103,7 @@ type PlanArguments = {
   output_path?: string;
   top_k?: number;
   language?: string;
+  max_context_tokens?: number;
   project_path?: string;
 };
 
@@ -260,18 +264,24 @@ const toolDefinitions = [
   },
   {
     name: "dep_graph",
-    description: "Inspect dependency relationships for a symbol.",
+    description:
+      "Inspect dependency relationships for a symbol, or pass scope='project' (or symbol_name='*') for a compact whole-project node/edge/route graph (~2-5 KB).",
     schema: z.object({
-      symbol_name: z.string(),
+      symbol_name: z.string().optional(),
+      scope: z.enum(["symbol", "project"]).optional(),
+      format: z.enum(["detailed", "compact"]).optional(),
+      max_items: z.number().int().positive().max(100).optional(),
       project_path: z.string().optional()
     }),
     inputSchema: {
       type: "object",
       properties: {
         symbol_name: { type: "string" },
+        scope: { type: "string", enum: ["symbol", "project"] },
+        format: { type: "string", enum: ["detailed", "compact"] },
+        max_items: { type: "integer", minimum: 1, maximum: 100, default: 30 },
         project_path: { type: "string" }
       },
-      required: ["symbol_name"],
       additionalProperties: false
     }
   },
@@ -304,6 +314,7 @@ const toolDefinitions = [
       output_path: z.string().default("plan.md").optional(),
       top_k: z.number().int().positive().default(5).optional(),
       language: z.string().optional(),
+      max_context_tokens: z.number().int().min(500).max(32000).optional(),
       project_path: z.string().optional()
     }),
     inputSchema: {
@@ -315,6 +326,7 @@ const toolDefinitions = [
         output_path: { type: "string", default: "plan.md" },
         top_k: { type: "number", default: 5 },
         language: { type: "string" },
+        max_context_tokens: { type: "integer", minimum: 500, maximum: 32000, default: 6000 },
         project_path: { type: "string" }
       },
       required: ["task"],
@@ -524,8 +536,11 @@ function handleDepGraph(args: DepGraphArguments): ToolResponse {
     ? resolveProjectPath(args.project_path)
     : resolveMemoryProjectPath(readCodebasePath(), true);
   return textResponse(
-    runDepGraph(args.symbol_name, {
-      codebasePath: projectPath
+    runDepGraph(args.symbol_name ?? "*", {
+      codebasePath: projectPath,
+      scope: args.scope,
+      format: args.format,
+      maxItems: args.max_items
     })
   );
 }
@@ -566,6 +581,7 @@ async function handlePlan(args: PlanArguments): Promise<ToolResponse> {
     outputPath: args.output_path ?? "plan.md",
     topK: args.top_k ?? 5,
     language: args.language,
+    maxContextTokens: args.max_context_tokens,
     codebasePath,
     ollamaHost: config.ollamaHost
   });
@@ -604,7 +620,7 @@ export function createServer(): Server {
   const server = new Server(
     {
       name: "infimium",
-      version: "0.5.13"
+      version: "0.5.14"
     },
     {
       capabilities: {
@@ -719,6 +735,7 @@ export async function startServer(): Promise<void> {
     process.env.INFIMIUM_AUTO_INDEX?.trim() === "false"
       ? null
       : await startAutoIndex({
+          checkStaleOnStart: true,
           onLog: (message) => console.error(message)
         }).catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
