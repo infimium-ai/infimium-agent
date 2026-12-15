@@ -7,18 +7,19 @@ import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { glob } from "glob";
 
 import type { Config } from "../config.js";
-import { dataPath } from "../paths.js";
+import { canonicalizePathCase, dataPath } from "../paths.js";
 import { createVectorClient, type VectorMetadata } from "../vector-store.js";
 import { CodeParser, type CodeSymbol } from "./code-parser.js";
 import { DepGraphBuilder, DEP_GRAPH_DB_PATH } from "./dep-graph.js";
 import {
+  CODE_FILE_GLOB,
   createProjectFilePolicy,
   filterProjectFiles
 } from "./project-files.js";
 
 const COLLECTION_NAME = "infimium_code";
 const OLLAMA_EMBEDDING_MODEL = "nomic-embed-text";
-const CODE_INDEX_SCHEMA_VERSION = "2";
+const CODE_INDEX_SCHEMA_VERSION = "3";
 const SQLITE_DB_PATH = dataPath("infimium_code.db");
 const require = createRequire(import.meta.url);
 
@@ -89,7 +90,7 @@ export class CodeIndexer {
   }
 
   async indexCodebase(dirPath: string, options: { verbose?: boolean } = {}): Promise<CodeIndexStats> {
-    const rootPath = resolve(dirPath);
+    const rootPath = canonicalizePathCase(dirPath);
     const verbose = options.verbose ?? false;
     const collection = await this.getCollection();
     const filePaths = await this.findCodeFiles(rootPath);
@@ -166,7 +167,7 @@ export class CodeIndexer {
 
   private async findCodeFiles(rootPath: string): Promise<string[]> {
     const policy = await createProjectFilePolicy(rootPath);
-    const matches = await glob("**/*.{ts,tsx,js,jsx,py,dart,go,rs,java}", {
+    const matches = await glob(CODE_FILE_GLOB, {
       cwd: policy.rootPath,
       absolute: true,
       nodir: true,
@@ -178,7 +179,7 @@ export class CodeIndexer {
       ]
     });
 
-    return filterProjectFiles(matches, policy);
+    return filterProjectFiles(matches.map(canonicalizePathCase), policy);
   }
 
   private async pruneStaleFiles(
@@ -391,7 +392,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function isWithinRoot(filePath: string, rootPath: string): boolean {
-  const relativePath = relative(canonicalFilePath(rootPath), canonicalFilePath(filePath));
+  const canonicalRoot = canonicalFilePath(rootPath);
+  const canonicalFile = canonicalFilePath(filePath);
+  const compareRoot =
+    process.platform === "darwin" || process.platform === "win32"
+      ? canonicalRoot.toLowerCase()
+      : canonicalRoot;
+  const compareFile =
+    process.platform === "darwin" || process.platform === "win32"
+      ? canonicalFile.toLowerCase()
+      : canonicalFile;
+  const relativePath = relative(compareRoot, compareFile);
   return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
 }
 

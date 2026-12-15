@@ -149,4 +149,30 @@ describe("plan command", () => {
     expect(output).toContain("Plan failed: Ollama is missing the local plan-generation model.");
     expect(output).toContain("Fix: ollama pull llama3.1");
   });
+
+  it("packs large planning contexts cleanly within the configured token budget", () => {
+    const manyCodeResults = Array.from({ length: 20 }, (_, i) => ({
+      ...codeResult,
+      name: `symbol_${i}`,
+      filePath: `/repo/src/mod_${i}.ts`,
+      snippet: "export function handler() { " + "x".repeat(500) + " }"
+    }));
+    const manyDeps = manyCodeResults.map((item) => ({
+      ...depGraphResult,
+      symbol: item.name,
+      definedIn: item.filePath,
+      importedBy: Array.from({ length: 20 }, (_, j) => `/repo/src/caller_${j}.ts`)
+    }));
+
+    const prompt = buildPlanPrompt(
+      "implement large feature across modules",
+      { codeResults: manyCodeResults, dependencies: manyDeps },
+      "/repo",
+      600
+    );
+
+    expect(prompt.length).toBeLessThanOrEqual(4_000);
+    expect(prompt).toContain("Relevant dependency edges:");
+    expect(prompt).toContain("omitted to stay within token budget");
+  });
 });

@@ -7,12 +7,14 @@ import { spawnSync } from "node:child_process";
 import { glob } from "glob";
 import { parse as parseYaml } from "yaml";
 
+import { canonicalizePathCase } from "../paths.js";
 import {
+  CODE_FILE_GLOB,
   createProjectFilePolicy,
   filterProjectFiles
 } from "../indexer/project-files.js";
 
-const SOURCE_GLOB = "**/*.{ts,tsx,js,jsx,mjs,py,dart}";
+const SOURCE_GLOB = CODE_FILE_GLOB;
 const MAX_SUMMARY_LENGTH = 360;
 const MAX_LIST_ITEMS = 12;
 
@@ -51,7 +53,7 @@ type PubspecManifest = {
 };
 
 export async function readProjectOverview(projectPath: string): Promise<ProjectOverview> {
-  const rootPath = resolve(projectPath);
+  const rootPath = canonicalizePathCase(projectPath);
   const [packageManifest, pubspecManifest, readme, sourceFiles] = await Promise.all([
     readJsonFile<PackageManifest>(resolve(rootPath, "package.json")),
     readYamlFile<PubspecManifest>(resolve(rootPath, "pubspec.yaml")),

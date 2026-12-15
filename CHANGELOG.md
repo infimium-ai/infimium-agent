@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.14
+
+- Added deterministic PostgreSQL/Supabase SQL symbol extraction (`CREATE TABLE`, `VIEW`, `MATERIALIZED VIEW`, `FUNCTION`/`PROCEDURE` with `SECURITY DEFINER`, `TRIGGER`, RLS `CREATE POLICY`, `ENABLE ROW LEVEL SECURITY`, `INDEX`, and `pg_cron` `cron.schedule` jobs).
+- Added mobile and backend config file indexing (`pubspec.yaml`, `AndroidManifest.xml`, `Info.plist`, `*.entitlements`, `build.gradle`, `build.gradle.kts`, `settings.gradle*`, `Podfile`, `supabase/config.toml`) and metadata extraction for SPA/Flutter empty-body `index.html` files.
+- Fixed Dart 3.8 null-aware collection/map element parsing (`'key': ?value`, `[?item]`), added Dart `enum`, `mixin`, `extension`, and `extension type` extraction, enabled error-tolerant Tree-sitter traversal, and added Supabase Edge Function (`Deno.serve` / `serve`) symbol and route extraction.
+- Upgraded `dep_graph` with `format: "compact"`, `max_items`, and strictly project-scoped `scope: "project"` (`infimium dep-graph --project`) for compact whole-repo orientation (~2–6 KB) without leaking sibling workspace projects.
+- Upgraded `infimium watch` and MCP auto-index with unified code/SQL/config globs, recursive `fs.watch` acceleration, and startup stale-index catch-up.
+- Added configurable token-budgeted context packing (`max_context_tokens` / `--max-tokens`) to `plan`.
+- Added macOS/Windows case-canonical path normalization (`canonicalizePathCase`) and case-insensitive index cleanup to eliminate duplicate `Desktop`/`desktop` rows in SQLite.
+
 ## 0.5.13
 
 - Added the `infimium_issue` MCP tool and `infimium issue` CLI command so users can raise bug reports, feature requests, enhancements, questions, documentation updates, or feedback directly through their AI agent.

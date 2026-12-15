@@ -9,7 +9,10 @@ import { CodeSearchTool, type CodeResult } from "../tools/semantic-code-search.j
 
 const DEFAULT_PLAN_MODEL = "llama3.1";
 const DEFAULT_TOP_K = 5;
-const MAX_CONTEXT_CHARS = 12_000;
+const DEFAULT_MAX_CONTEXT_TOKENS = 6_000;
+const CHARS_PER_TOKEN = 4;
+const MAX_SNIPPET_CHARS = 320;
+const MAX_EDGE_PATHS_PER_SYMBOL = 12;
 
 type PlanCliArgs = {
   task: string;
@@ -18,6 +21,7 @@ type PlanCliArgs = {
   outputPath: string;
   topK: number;
   language?: string;
+  maxContextTokens?: number;
 };
 
 export type PlanResult = {
@@ -40,6 +44,7 @@ export type PlanOptions = {
   outputPath?: string;
   topK?: number;
   language?: string;
+  maxContextTokens?: number;
   codebasePath?: string | null;
   ollamaHost?: string;
   planModel?: string;
@@ -77,6 +82,7 @@ export async function runPlanCommand(args: string[] = process.argv.slice(3)): Pr
       outputPath: parsed.outputPath,
       topK: parsed.topK,
       language: parsed.language,
+      maxContextTokens: parsed.maxContextTokens,
       codebasePath: config.codebasePath ?? process.cwd(),
       ollamaHost: config.ollamaHost,
       planModel: readPlanModel()
@@ -135,7 +141,7 @@ export async function createPlan(options: PlanOptions): Promise<PlanResult> {
       };
     }
 
-    const prompt = buildPlanPrompt(task, context, codebasePath);
+    const prompt = buildPlanPrompt(task, context, codebasePath, options.maxContextTokens);
     const llmClient = options.llmClient ?? new OllamaPlanClient();
     const planText = await llmClient.generate(prompt, options.planModel ?? readPlanModel(), ollamaHost);
     const result: PlanResult = {
@@ -220,12 +226,14 @@ export function formatPlanError(error: unknown): string {
   return `Plan failed: ${message}`;
 }
 
-export function buildPlanPrompt(task: string, context: PlanContext, codebasePath: string): string {
-  const contextText = formatRetrievedContext(context, codebasePath);
-  const compactContext =
-    contextText.length > MAX_CONTEXT_CHARS
-      ? `${contextText.slice(0, MAX_CONTEXT_CHARS)}\n\n[Context truncated]`
-      : contextText;
+export function buildPlanPrompt(
+  task: string,
+  context: PlanContext,
+  codebasePath: string,
+  maxContextTokens: number = DEFAULT_MAX_CONTEXT_TOKENS
+): string {
+  const maxChars = Math.max(2_000, Math.trunc(maxContextTokens) * CHARS_PER_TOKEN);
+  const compactContext = packContextWithinBudget(context, codebasePath, maxChars);
 
   return [
     IMPLEMENTATION_PLAN_PROMPT,
@@ -284,6 +292,7 @@ function parsePlanCliArgs(args: string[]): PlanCliArgs {
   let outputPath = "plan.md";
   let topK = DEFAULT_TOP_K;
   let language: string | undefined;
+  let maxContextTokens: number | undefined;
 
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
@@ -319,6 +328,15 @@ function parsePlanCliArgs(args: string[]): PlanCliArgs {
       continue;
     }
 
+    if (arg === "--max-tokens") {
+      maxContextTokens = Number(readFlagValue(args, index, "--max-tokens"));
+      if (!Number.isInteger(maxContextTokens) || maxContextTokens < 500) {
+        throw new Error("--max-tokens must be an integer >= 500");
+      }
+      index += 1;
+      continue;
+    }
+
     taskParts.push(arg);
   }
 
@@ -328,7 +346,8 @@ function parsePlanCliArgs(args: string[]): PlanCliArgs {
     writePlan,
     outputPath,
     topK,
-    language
+    language,
+    maxContextTokens
   };
 }
 
@@ -388,12 +407,88 @@ function formatRetrievedContext(context: PlanContext, codebasePath: string): str
   ].join("\n");
 }
 
-function formatPathList(paths: string[], codebasePath: string): string {
+function packContextWithinBudget(
+  context: PlanContext,
+  codebasePath: string,
+  maxChars: number
+): string {
+  const fullText = formatRetrievedContext(context, codebasePath);
+  if (fullText.length <= maxChars) {
+    return fullText;
+  }
+
+  const lines: string[] = ["Retrieved code summaries:"];
+  let usedChars = lines[0].length;
+  let omittedCode = 0;
+
+  for (const [index, result] of context.codeResults.entries()) {
+    const snippet = collapseWhitespace(result.snippet);
+    const boundedSnippet =
+      snippet.length > MAX_SNIPPET_CHARS ? `${snippet.slice(0, MAX_SNIPPET_CHARS - 3)}...` : snippet;
+    const entry = [
+      `[${index + 1}] ${displayPath(result.filePath, codebasePath)}:${result.lineStart}-${result.lineEnd}`,
+      `Symbol: ${result.name} (${result.language}, score ${result.score.toFixed(2)})`,
+      `Summary: ${boundedSnippet}`
+    ].join("\n");
+
+    // Reserve at least 35% of budget for dependency edges.
+    if (usedChars + entry.length + 2 > Math.floor(maxChars * 0.65) && index > 0) {
+      omittedCode += 1;
+      continue;
+    }
+    lines.push("", entry);
+    usedChars += entry.length + 2;
+  }
+
+  if (omittedCode > 0) {
+    const note = `... (+${omittedCode} additional code summaries omitted to stay within token budget)`;
+    lines.push("", note);
+    usedChars += note.length + 2;
+  }
+
+  lines.push("", "Relevant dependency edges:");
+  usedChars += 28;
+  let omittedDeps = 0;
+
+  for (const dependency of context.dependencies) {
+    const entry = [
+      `Symbol: ${dependency.symbol}`,
+      `Defined in: ${dependency.definedIn ? displayPath(dependency.definedIn, codebasePath) : "Not found"}`,
+      `Imported by: ${formatPathList(dependency.importedBy, codebasePath, MAX_EDGE_PATHS_PER_SYMBOL)}`,
+      `Imports: ${formatPathList(dependency.imports, codebasePath, MAX_EDGE_PATHS_PER_SYMBOL)}`
+    ].join("\n");
+
+    if (usedChars + entry.length + 2 > maxChars - 120) {
+      omittedDeps += 1;
+      continue;
+    }
+    lines.push("", entry);
+    usedChars += entry.length + 2;
+  }
+
+  if (omittedDeps > 0) {
+    lines.push("", `... (+${omittedDeps} dependency entries omitted to stay within token budget)`);
+  }
+
+  return lines.join("\n");
+}
+
+function formatPathList(
+  paths: string[],
+  codebasePath: string,
+  maxItems?: number
+): string {
   if (paths.length === 0) {
     return "None";
   }
 
-  return paths.map((filePath) => displayPath(filePath, codebasePath)).join(", ");
+  const displayed = paths.map((filePath) => displayPath(filePath, codebasePath));
+  if (maxItems && displayed.length > maxItems) {
+    const remaining = displayed.length - maxItems;
+    return `${displayed.slice(0, maxItems).join(", ")} (+${remaining} more)`;
+  }
+
+  return displayed.join(", ");
 }
 
 function displayPath(filePath: string, codebasePath: string): string {

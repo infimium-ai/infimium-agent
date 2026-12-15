@@ -6,7 +6,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DepGraphBuilder } from "../src/indexer/dep-graph.js";
-import { DepGraphTool, formatDepGraphResult } from "../src/tools/dep-graph.js";
+import {
+  DepGraphTool,
+  formatDepGraphResult,
+  runDepGraph
+} from "../src/tools/dep-graph.js";
 
 const fixturesPath = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "property");
 const calcFilePath = join(fixturesPath, "services", "property", "calc.ts");
@@ -226,5 +230,86 @@ describe("dep graph", () => {
     expect(output).toContain("lib/main.dart");
     expect(output).not.toContain(otherRoot);
     expect(output).not.toContain("/Users/");
+  });
+
+  it("extracts Supabase Edge Function routes and renders compact symbol and project graphs", async () => {
+    const appRoot = join(tempDir, "supabase-app");
+    const edgeDir = join(appRoot, "supabase", "functions", "verify-payment");
+    await mkdir(edgeDir, { recursive: true });
+    const edgePath = join(edgeDir, "index.ts");
+    await writeFile(
+      edgePath,
+      [
+        "Deno.serve(async (_req: Request) => {",
+        "  return new Response('verified');",
+        "});"
+      ].join("\n"),
+      "utf8"
+    );
+
+    const builder = new DepGraphBuilder(fakeClient(), sqlitePath);
+    await builder.buildGraph(appRoot);
+    builder.close();
+
+    const compactSymbol = runDepGraph("edge:verify-payment", {
+      sqlitePath,
+      codebasePath: appRoot,
+      format: "compact",
+      maxItems: 5
+    });
+    expect(compactSymbol).toContain("symbol: edge:verify-payment");
+    expect(compactSymbol).toContain("/functions/v1/verify-payment (supabase-edge)");
+
+    const compactProject = runDepGraph("*", {
+      sqlitePath,
+      codebasePath: appRoot,
+      scope: "project",
+      maxItems: 10
+    });
+    expect(compactProject).toContain("project_graph: files=1 symbols=1 edges=0 routes=1");
+    expect(compactProject).toContain("supabase/functions/verify-payment/index.ts");
+    expect(compactProject).toContain("/functions/v1/verify-payment");
+  });
+
+  it("scopes project dep-graph strictly to the target project without leaking sibling workspace projects", async () => {
+    const workspaceRoot = join(tempDir, "desktop-ws");
+    const appA = join(workspaceRoot, "flexx-app");
+    const appB = join(workspaceRoot, "thewlpens");
+    await mkdir(join(appA, "lib"), { recursive: true });
+    await mkdir(join(appB, "src"), { recursive: true });
+    await writeFile(
+      join(workspaceRoot, "infimium.workspace.json"),
+      JSON.stringify({
+        name: "Desktop",
+        projects: [
+          { id: "flexx-app", path: "./flexx-app" },
+          { id: "thewlpens", path: "./thewlpens" }
+        ]
+      }),
+      "utf8"
+    );
+    await writeFile(join(appA, "lib", "main.dart"), "void main() {}\n", "utf8");
+    await writeFile(
+      join(appB, "src", "server.ts"),
+      "const app = createApp();\nexport function health() {}\napp.get('/health', health);\n",
+      "utf8"
+    );
+
+    const builder = new DepGraphBuilder(fakeClient(), sqlitePath);
+    await builder.buildGraph(appA);
+    await builder.buildGraph(appB);
+    builder.close();
+
+    const projectGraph = runDepGraph("*", {
+      sqlitePath,
+      codebasePath: appA,
+      scope: "project",
+      maxItems: 20
+    });
+
+    expect(projectGraph).toContain("project_graph: files=1 symbols=1 edges=0 routes=0");
+    expect(projectGraph).toContain("lib/main.dart");
+    expect(projectGraph).not.toContain("thewlpens");
+    expect(projectGraph).not.toContain("/health");
   });
 });
