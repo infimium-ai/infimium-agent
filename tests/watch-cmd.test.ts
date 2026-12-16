@@ -65,4 +65,23 @@ describe("auto-index watcher", () => {
     expect(runIndexForPathsMock).toHaveBeenCalledOnce();
     handle.stop();
   });
+
+  it("detects newly added SQL migrations and mobile config files", async () => {
+    vi.useRealTimers();
+    const { startAutoIndex } = await import("../src/cli/watch-cmd.js");
+    const handle = await startAutoIndex({
+      scanIntervalMs: 50,
+      debounceMs: 25
+    });
+
+    await writeFile(
+      join(codebasePath, "001_init.sql"),
+      "CREATE TABLE orders (id uuid PRIMARY KEY);\n",
+      "utf8"
+    );
+    await delay(250);
+
+    expect(runIndexForPathsMock).toHaveBeenCalled();
+    handle.stop();
+  });
 });

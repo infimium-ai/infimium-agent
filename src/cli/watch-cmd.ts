@@ -1,16 +1,23 @@
+import { existsSync, watch, type FSWatcher } from "node:fs";
 import { stat } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { resolve } from "node:path";
 
 import { glob } from "glob";
 
 import { loadConfig } from "../config.js";
 import {
+  CODE_FILE_GLOB,
   createProjectFilePolicy,
-  filterProjectFiles
+  DOC_FILE_GLOB,
+  filterProjectFiles,
+  MOBILE_AND_PROJECT_CONFIG_GLOBS
 } from "../indexer/project-files.js";
 import { ProjectMemoryStore } from "../memory/project-memory.js";
+import { dataPath } from "../paths.js";
 import { runIndexForPaths, runIndexForProject } from "./index-cmd.js";
 
+const require = createRequire(import.meta.url);
 const DEFAULT_SCAN_INTERVAL_MS = 5_000;
 const DEFAULT_DEBOUNCE_MS = 2_000;
 
@@ -18,6 +25,7 @@ export type WatchIndexOptions = {
   once?: boolean;
   scanIntervalMs?: number;
   debounceMs?: number;
+  checkStaleOnStart?: boolean;
   onLog?: (message: string) => void;
 };
 
@@ -136,16 +144,127 @@ export async function startAutoIndex(options: WatchIndexOptions = {}): Promise<W
   }, options.scanIntervalMs ?? DEFAULT_SCAN_INTERVAL_MS);
   interval.unref?.();
 
+  const watchers = startFsWatchers(initialRoots, () => {
+    void scan();
+  });
+
+  if (options.checkStaleOnStart) {
+    void hasStaleOrUnindexedFiles(initialRoots)
+      .then((stale) => {
+        if (stale && !stopped) {
+          onLog("Auto-index: detected unindexed or modified files on startup, scheduling catch-up index...");
+          scheduleIndex();
+        }
+      })
+      .catch(() => undefined);
+  }
+
   return {
     stop(): void {
       stopped = true;
       clearInterval(interval);
+      for (const watcher of watchers) {
+        try {
+          watcher.close();
+        } catch {
+          // Ignore already-closed watcher errors during shutdown.
+        }
+      }
       if (debounceTimer) {
         clearTimeout(debounceTimer);
       }
     },
     runNow
   };
+}
+
+function startFsWatchers(roots: string[], onChange: () => void): FSWatcher[] {
+  const watchers: FSWatcher[] = [];
+  for (const root of roots) {
+    if (!existsSync(root)) {
+      continue;
+    }
+    try {
+      const watcher = watch(root, { recursive: true }, () => {
+        onChange();
+      });
+      watcher.on("error", () => undefined);
+      watcher.unref?.();
+      watchers.push(watcher);
+    } catch {
+      // Recursive fs.watch is not supported on all platforms/filesystems; polling remains active.
+    }
+  }
+  return watchers;
+}
+
+async function hasStaleOrUnindexedFiles(roots: string[]): Promise<boolean> {
+  const codeDbPath = dataPath("infimium_code.db");
+  if (!existsSync(codeDbPath)) {
+    const codeFiles = await findCodeFilesForRoots(roots);
+    return codeFiles.length > 0;
+  }
+
+  const codeFiles = await findCodeFilesForRoots(roots);
+  if (codeFiles.length === 0) {
+    return false;
+  }
+
+  const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
+  const db = new DatabaseSync(codeDbPath, { readOnly: true });
+  try {
+    const tableExists = db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'indexed_code_files'")
+      .get();
+    if (!tableExists) {
+      return true;
+    }
+
+    const rows = db
+      .prepare("SELECT file_path, indexed_at FROM indexed_code_files")
+      .all() as Array<{ file_path?: unknown; indexed_at?: unknown }>;
+    const indexedByPath = new Map<string, number>();
+    for (const row of rows) {
+      if (typeof row.file_path === "string" && typeof row.indexed_at === "number") {
+        indexedByPath.set(resolve(row.file_path), row.indexed_at);
+      }
+    }
+
+    for (const filePath of codeFiles) {
+      const indexedAt = indexedByPath.get(resolve(filePath));
+      if (indexedAt === undefined) {
+        return true;
+      }
+      const fileStat = await stat(filePath).catch(() => null);
+      if (fileStat && fileStat.mtimeMs > indexedAt + 1_000) {
+        return true;
+      }
+    }
+
+    return false;
+  } finally {
+    db.close();
+  }
+}
+
+async function findCodeFilesForRoots(roots: string[]): Promise<string[]> {
+  const matches = await Promise.all(
+    roots.map(async (root) => {
+      const policy = await createProjectFilePolicy(root);
+      const rootMatches = await glob(CODE_FILE_GLOB, {
+        cwd: root,
+        absolute: true,
+        nodir: true,
+        ignore: [
+          ...policy.globIgnorePatterns,
+          "**/*.test.ts",
+          "**/*.spec.ts"
+        ]
+      });
+      return filterProjectFiles(rootMatches, policy);
+    })
+  );
+  return [...new Set(matches.flat())];
 }
 
 function unique(value: string, index: number, array: string[]): boolean {
@@ -175,18 +294,21 @@ async function findIndexableFiles(roots: string[]): Promise<string[]> {
   const matches = await Promise.all(
     roots.map(async (root) => {
       const policy = await createProjectFilePolicy(root);
-      const rootMatches = await glob("**/*.{md,txt,pdf,html,ts,tsx,js,jsx,py,dart}", {
-        cwd: root,
-        absolute: true,
-        nodir: true,
-        ignore: [
-          ...policy.globIgnorePatterns,
-          "**/*.test.ts",
-          "**/*.spec.ts",
-          "**/context/layer.md"
-        ]
-      });
-      return filterProjectFiles(rootMatches, policy);
+      const rootMatches = await glob(
+        [CODE_FILE_GLOB, DOC_FILE_GLOB, ...MOBILE_AND_PROJECT_CONFIG_GLOBS],
+        {
+          cwd: root,
+          absolute: true,
+          nodir: true,
+          ignore: [
+            ...policy.globIgnorePatterns,
+            "**/*.test.ts",
+            "**/*.spec.ts",
+            "**/context/layer.md"
+          ]
+        }
+      );
+      return filterProjectFiles([...new Set(rootMatches)], policy);
     })
   );
 

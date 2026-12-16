@@ -7,11 +7,24 @@ import { dataPath } from "../paths.js";
 
 const require = createRequire(import.meta.url);
 const DEFAULT_MEMORY_LIMIT = 8;
-const CURRENT_MEMORY_SCHEMA_VERSION = 1;
+const CURRENT_MEMORY_SCHEMA_VERSION = 2;
 
 type Database = import("node:sqlite").DatabaseSync;
 type StatementSync = import("node:sqlite").StatementSync;
 type SqliteRow = Record<string, unknown>;
+
+export type AgentHandoffReference = {
+  id: string;
+  revision: number;
+  title: string;
+  stage?: "draft-review-required" | "agent-handoff";
+  taskId: string | null;
+  reportedComplete: number;
+  totalTasks: number;
+  verification: string;
+  reviewState: string;
+  retrieval: string;
+};
 
 export type ProjectMemoryEventType =
   | "note"
@@ -123,6 +136,7 @@ export type RememberInput = {
   currentTask?: string | null;
   lastPlanPath?: string | null;
   createdAt?: number;
+  activateProject?: boolean;
 };
 
 export type CompleteSessionInput = {
@@ -142,6 +156,27 @@ export type MemorySearchResult = {
   title: string;
   summary: string;
   createdAt: number;
+};
+
+export type MemoryCheckpoint = {
+  id: string;
+  previousId: string | null;
+  projectPath: string;
+  summary: string;
+  task: string | null;
+  handoff: string | null;
+  files: string[];
+  fingerprint: string;
+  createdAt: number;
+  source: "manual" | "automatic";
+};
+
+export type MemoryUpdateSettings = {
+  projectPath: string;
+  enabled: boolean;
+  intervalMs: number;
+  nextRunAt: number;
+  lastError: string | null;
 };
 
 type EventRow = {
@@ -167,7 +202,7 @@ export class ProjectMemoryStore {
 
   constructor(
     dbPath: string = dataPath("infimium.db"),
-    options: { readOnly?: boolean } = {}
+    options: { readOnly?: boolean; busyTimeoutMs?: number } = {}
   ) {
     const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
     const resolvedDbPath = resolve(dbPath);
@@ -176,10 +211,20 @@ export class ProjectMemoryStore {
     }
     this.dbPath = resolvedDbPath;
     this.db = new DatabaseSync(resolvedDbPath, { readOnly: options.readOnly ?? false });
-    this.db.exec("PRAGMA busy_timeout = 30000;");
-    if (!options.readOnly) {
-      this.db.exec("PRAGMA journal_mode = WAL;");
-      this.ensureSchema();
+    const timeout = options.busyTimeoutMs ?? 30000;
+    if (!Number.isInteger(timeout) || timeout < 0 || timeout > 30000) {
+      this.db.close();
+      throw new Error("Memory busy timeout must be an integer between 0 and 30000ms");
+    }
+    try {
+      this.db.exec(`PRAGMA busy_timeout = ${timeout};`);
+      if (!options.readOnly) {
+        this.db.exec("PRAGMA journal_mode = WAL;");
+        this.ensureSchema();
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
     }
   }
 
@@ -230,7 +275,7 @@ export class ProjectMemoryStore {
       activeSessionId,
       updatedAt: createdAt
     });
-    this.setActiveProjectPath(projectPath, createdAt);
+    if (input.activateProject !== false) this.setActiveProjectPath(projectPath, createdAt);
 
     return { projectPath, eventType, summary, details, createdAt };
   }
@@ -564,6 +609,61 @@ export class ProjectMemoryStore {
     }
   }
 
+  saveAgentHandoff(projectPath: string, reference: AgentHandoffReference): void {
+    const payload = JSON.stringify(reference);
+    if (
+      !reference.id ||
+      reference.id.length > 100 ||
+      !Number.isSafeInteger(reference.revision) ||
+      reference.revision < 1 ||
+      payload.length > 4000
+    ) {
+      throw new Error("Invalid or oversized handoff reference.");
+    }
+    this.db
+      .prepare(
+        `INSERT INTO agent_handoff_references(project_path, id, revision, payload, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(project_path, id) DO UPDATE SET
+          revision = excluded.revision,
+          payload = excluded.payload,
+          updated_at = excluded.updated_at
+         WHERE excluded.revision > agent_handoff_references.revision`
+      )
+      .run(resolve(projectPath), reference.id, reference.revision, payload, Date.now());
+  }
+
+  removeAgentHandoff(projectPath: string, id: string): void {
+    this.db
+      .prepare("DELETE FROM agent_handoff_references WHERE project_path = ? AND id = ?")
+      .run(resolve(projectPath), id);
+  }
+
+  getAgentHandoffs(projectPath: string): AgentHandoffReference[] {
+    const table = this.db
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_handoff_references'")
+      .get();
+    if (!table) return [];
+
+    const rows = this.db
+      .prepare(
+        `SELECT payload
+         FROM agent_handoff_references
+         WHERE project_path = ?
+         ORDER BY updated_at DESC, id
+         LIMIT 5`
+      )
+      .all(resolve(projectPath)) as SqliteRow[];
+
+    return rows.flatMap((row) => {
+      try {
+        return [JSON.parse(String(row.payload)) as AgentHandoffReference];
+      } catch {
+        return [];
+      }
+    });
+  }
+
   getLatestContextSnapshot(projectPath: string = process.cwd()): ProjectContextSnapshotRecord | null {
     const row = this.db
       .prepare(
@@ -613,6 +713,64 @@ export class ProjectMemoryStore {
 
   close(): void {
     this.db.close();
+  }
+
+  getMemoryCheckpoints(projectPath: string, limit = 5): MemoryCheckpoint[] {
+    return (this.db.prepare(
+      "SELECT payload FROM memory_checkpoints WHERE project_path = ? ORDER BY rowid DESC LIMIT ?"
+    ).all(resolve(projectPath), Math.min(50, Math.max(1, limit))) as Array<{ payload: string }>)
+      .map((row) => JSON.parse(row.payload) as MemoryCheckpoint);
+  }
+
+  saveMemoryCheckpoint(input: Omit<MemoryCheckpoint, "id" | "previousId">): MemoryCheckpoint | null {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const previous = this.getMemoryCheckpoints(input.projectPath, 1)[0];
+      if (previous?.fingerprint === input.fingerprint) {
+        this.db.exec("COMMIT");
+        return null;
+      }
+      const checkpoint: MemoryCheckpoint = {
+        ...input, projectPath: resolve(input.projectPath), id: randomUUID(), previousId: previous?.id ?? null
+      };
+      this.db.prepare("INSERT INTO memory_checkpoints (id, project_path, payload) VALUES (?, ?, ?)")
+        .run(checkpoint.id, checkpoint.projectPath, JSON.stringify(checkpoint));
+      this.db.exec("COMMIT");
+      return checkpoint;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  configureMemoryUpdates(projectPath: string, enabled: boolean, intervalMs = 300_000): void {
+    if (!Number.isInteger(intervalMs) || intervalMs < 10_000 || intervalMs > 86_400_000) {
+      throw new Error("Memory update interval must be between 10 and 86400 seconds");
+    }
+    this.db.prepare(`INSERT INTO memory_update_settings
+      (project_path, enabled, interval_ms, next_run_at, last_error) VALUES (?, ?, ?, ?, NULL)
+      ON CONFLICT(project_path) DO UPDATE SET enabled=excluded.enabled,
+      interval_ms=excluded.interval_ms, next_run_at=excluded.next_run_at, last_error=NULL`)
+      .run(resolve(projectPath), enabled ? 1 : 0, intervalMs, enabled ? Date.now() : Date.now() + intervalMs);
+  }
+
+  getMemoryUpdateSettings(): MemoryUpdateSettings[] {
+    return (this.db.prepare("SELECT * FROM memory_update_settings").all() as SqliteRow[]).map((row) => ({
+      projectPath: String(row.project_path), enabled: row.enabled === 1,
+      intervalMs: Number(row.interval_ms), nextRunAt: Number(row.next_run_at),
+      lastError: readString(row.last_error)
+    }));
+  }
+
+  claimMemoryUpdate(projectPath: string, now: number): boolean {
+    return this.db.prepare(`UPDATE memory_update_settings SET next_run_at = ? + interval_ms
+      WHERE project_path = ? AND enabled = 1 AND next_run_at <= ?`)
+      .run(now, resolve(projectPath), now).changes === 1;
+  }
+
+  setMemoryUpdateError(projectPath: string, error: string | null): void {
+    this.db.prepare("UPDATE memory_update_settings SET last_error = ? WHERE project_path = ?")
+      .run(error, resolve(projectPath));
   }
 
   private getOrStartSession(projectPath: string, task: string | null, startedAt: number): MemorySession {
@@ -690,6 +848,18 @@ export class ProjectMemoryStore {
 
   private ensureSchema(): void {
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_handoff_references (
+        project_path TEXT NOT NULL, id TEXT NOT NULL, revision INTEGER NOT NULL,
+        payload TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(project_path,id)
+      );
+      CREATE TABLE IF NOT EXISTS memory_checkpoints (
+        id TEXT PRIMARY KEY, project_path TEXT NOT NULL, payload TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_memory_checkpoints_project ON memory_checkpoints(project_path);
+      CREATE TABLE IF NOT EXISTS memory_update_settings (
+        project_path TEXT PRIMARY KEY, enabled INTEGER NOT NULL,
+        interval_ms INTEGER NOT NULL, next_run_at INTEGER NOT NULL, last_error TEXT
+      );
       CREATE TABLE IF NOT EXISTS schema_migrations (
         name TEXT PRIMARY KEY,
         version INTEGER NOT NULL,

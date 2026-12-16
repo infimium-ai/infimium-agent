@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.5.14
+
+- Added deterministic PostgreSQL/Supabase SQL symbol extraction (`CREATE TABLE`, `VIEW`, `MATERIALIZED VIEW`, `FUNCTION`/`PROCEDURE` with `SECURITY DEFINER`, `TRIGGER`, RLS `CREATE POLICY`, `ENABLE ROW LEVEL SECURITY`, `INDEX`, and `pg_cron` `cron.schedule` jobs).
+- Added mobile and backend config file indexing (`pubspec.yaml`, `AndroidManifest.xml`, `Info.plist`, `*.entitlements`, `build.gradle`, `build.gradle.kts`, `settings.gradle*`, `Podfile`, `supabase/config.toml`) and metadata extraction for SPA/Flutter empty-body `index.html` files.
+- Fixed Dart 3.8 null-aware collection/map element parsing (`'key': ?value`, `[?item]`), added Dart `enum`, `mixin`, `extension`, and `extension type` extraction, enabled error-tolerant Tree-sitter traversal, and added Supabase Edge Function (`Deno.serve` / `serve`) symbol and route extraction.
+- Upgraded `dep_graph` with `format: "compact"`, `max_items`, and strictly project-scoped `scope: "project"` (`infimium dep-graph --project`) for compact whole-repo orientation (~2–6 KB) without leaking sibling workspace projects.
+- Upgraded `infimium watch` and MCP auto-index with unified code/SQL/config globs, recursive `fs.watch` acceleration, and startup stale-index catch-up.
+- Added configurable token-budgeted context packing (`max_context_tokens` / `--max-tokens`) to `plan`.
+- Added macOS/Windows case-canonical path normalization (`canonicalizePathCase`) and case-insensitive index cleanup to eliminate duplicate `Desktop`/`desktop` rows in SQLite.
+
+## 0.5.13
+
+- Added the `infimium_issue` MCP tool and `infimium issue` CLI command so users can raise bug reports, feature requests, enhancements, questions, documentation updates, or feedback directly through their AI agent.
+- Added safe non-sensitive version/OS diagnostics, local staging under `data/issues`, pre-filled GitHub issue URL fallback, and automatic GitHub REST API submission when a token or authenticated `gh` CLI is available.
+- Updated `README.md` with documentation and examples for `infimium_issue` and `infimium issue`.
+
+## 0.5.12
+
+- Reconciled C# dynamic grammar loading and language definitions with upstream `main`.
+- Bumped MCP server package metadata in `server.json` to 0.5.12.
+
+## 0.5.11
+
+- Added immediate initial evaluation on `infimium update start` so background memory syncing runs at launch without waiting for the initial interval timer.
+- Added intelligent workspace change comprehension that detects modified, added, and deleted files to produce structured progress summaries.
+- Synchronized automatic updates with the active memory scratchpad and `project_state.updated_at`, keeping `infimium resume` and `get_context` accurately updated.
+- Added real-time timestamped terminal logging for foreground auto-update watchers.
+- Modernized and expanded `README.md` with architecture diagrams, complete CLI command tables, MCP tool documentation, and troubleshooting guides.
+
+## 0.5.10
+
+- Added `infimium update` and the `infimium_update` MCP tool for manual memory checkpoints and opt-in automatic updates.
+- Persisted project-scoped update settings and episodic graphs linking tasks, files, and handoff notes.
+- Made `get_context` read saved context by default without a repository rescan. Use `--refresh` or `infimium update` to refresh filesystem context.
+- Removed implicit reindexing from MCP retrieval calls; use indexing commands or the existing auto-index watcher to update the index.
+- Added memory-first handoff guidance and tests for project isolation, scheduling, deduplication, and CLI/MCP access.
+
 ## 0.5.3
 
 ### Bug Fixes

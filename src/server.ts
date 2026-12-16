@@ -5,7 +5,6 @@ import {
   ListToolsRequestSchema
 } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import { runIndexForProject } from "./cli/index-cmd.js";
 import { startAutoIndex } from "./cli/watch-cmd.js";
 import { loadConfig } from "./config.js";
 import {
@@ -15,11 +14,19 @@ import {
 } from "./commands/memory.js";
 import { runPlanTool } from "./commands/plan.js";
 import { startContextLayerAutoWriter } from "./memory/context-layer.js";
+import { runInfimiumUpdateTool, type InfimiumUpdateArgs } from "./commands/infimium-update.js";
+import { startMemoryUpdateWorker } from "./memory/update-memory.js";
 import { resolveProjectPath } from "./paths.js";
 import { trackFirstToolCall, trackTelemetry, trackToolCall } from "./telemetry.js";
 import { runDepGraph } from "./tools/dep-graph.js";
 import { expandSymbol } from "./tools/expand-symbol.js";
 import { runFetchUrl } from "./tools/fetch-url.js";
+import {
+  INFIMIUM_ISSUE_CATEGORIES,
+  INFIMIUM_ISSUE_SEVERITIES,
+  runInfimiumIssueTool,
+  type InfimiumIssueArgs
+} from "./tools/infimium-issue.js";
 import { DEFAULT_OLLAMA_HOST, runQueryLocalDocs } from "./tools/query-local-docs.js";
 import { runSemanticCodeSearch } from "./tools/semantic-code-search.js";
 import { formatShellResult, runShell } from "./tools/shell.js";
@@ -82,7 +89,10 @@ type ExpandSymbolArguments = {
 };
 
 type DepGraphArguments = {
-  symbol_name: string;
+  symbol_name?: string;
+  scope?: "symbol" | "project";
+  format?: "detailed" | "compact";
+  max_items?: number;
   project_path?: string;
 };
 
@@ -93,6 +103,7 @@ type PlanArguments = {
   output_path?: string;
   top_k?: number;
   language?: string;
+  max_context_tokens?: number;
   project_path?: string;
 };
 
@@ -118,6 +129,32 @@ type GetContextArguments = {
 };
 
 const toolDefinitions = [
+  {
+    name: "infimium_update",
+    description: "On user request, refresh episodic project memory and its handoff graph, or start/stop/status automatic memory updates. Not a package upgrade. Explicit project_path is recommended.",
+    schema: z.object({
+      action: z.enum(["refresh", "start", "stop", "status"]).default("refresh"),
+      project_path: z.string().optional(),
+      note: z.string().trim().min(1).max(2000).optional(),
+      task: z.string().trim().min(1).max(2000).optional(),
+      handoff: z.string().trim().min(1).max(2000).optional(),
+      files: z.array(z.string().min(1)).max(10).optional(),
+      interval_seconds: z.number().int().min(10).max(86400).optional()
+    }),
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["refresh", "start", "stop", "status"], default: "refresh" },
+        project_path: { type: "string" },
+        note: { type: "string", minLength: 1, maxLength: 2000 },
+        task: { type: "string", minLength: 1, maxLength: 2000 },
+        handoff: { type: "string", minLength: 1, maxLength: 2000 },
+        files: { type: "array", items: { type: "string" }, maxItems: 10 },
+        interval_seconds: { type: "integer", minimum: 10, maximum: 86400, default: 300 }
+      },
+      additionalProperties: false
+    }
+  },
   {
     name: "hello_infimium",
     description: "Health probe for the Infimium MCP server.",
@@ -227,18 +264,24 @@ const toolDefinitions = [
   },
   {
     name: "dep_graph",
-    description: "Inspect dependency relationships for a symbol.",
+    description:
+      "Inspect dependency relationships for a symbol, or pass scope='project' (or symbol_name='*') for a compact whole-project node/edge/route graph (~2-5 KB).",
     schema: z.object({
-      symbol_name: z.string(),
+      symbol_name: z.string().optional(),
+      scope: z.enum(["symbol", "project"]).optional(),
+      format: z.enum(["detailed", "compact"]).optional(),
+      max_items: z.number().int().positive().max(100).optional(),
       project_path: z.string().optional()
     }),
     inputSchema: {
       type: "object",
       properties: {
         symbol_name: { type: "string" },
+        scope: { type: "string", enum: ["symbol", "project"] },
+        format: { type: "string", enum: ["detailed", "compact"] },
+        max_items: { type: "integer", minimum: 1, maximum: 100, default: 30 },
         project_path: { type: "string" }
       },
-      required: ["symbol_name"],
       additionalProperties: false
     }
   },
@@ -271,6 +314,7 @@ const toolDefinitions = [
       output_path: z.string().default("plan.md").optional(),
       top_k: z.number().int().positive().default(5).optional(),
       language: z.string().optional(),
+      max_context_tokens: z.number().int().min(500).max(32000).optional(),
       project_path: z.string().optional()
     }),
     inputSchema: {
@@ -282,6 +326,7 @@ const toolDefinitions = [
         output_path: { type: "string", default: "plan.md" },
         top_k: { type: "number", default: 5 },
         language: { type: "string" },
+        max_context_tokens: { type: "integer", minimum: 500, maximum: 32000, default: 6000 },
         project_path: { type: "string" }
       },
       required: ["task"],
@@ -340,9 +385,9 @@ const toolDefinitions = [
   {
     name: "get_context",
     description:
-      "Read the balanced YAML context layer with repo overview, Git state, task, memory, and AST-first handoff guidance. Pass project_path once to activate the current IDE workspace as the default.",
+      "Read stored YAML repo overview, task, episodic memory graph and handoff without rescanning. Answer overview questions only when asked. Use refresh=true only when the user requests updated filesystem context; otherwise disclose missing/stale context.",
     schema: z.object({
-      refresh: z.boolean().default(true).optional(),
+      refresh: z.boolean().default(false).optional(),
       limit: z.number().int().positive().default(8).optional(),
       format: z.enum(["yaml", "json"]).default("yaml").optional(),
       project_path: z.string().optional()
@@ -350,7 +395,7 @@ const toolDefinitions = [
     inputSchema: {
       type: "object",
       properties: {
-        refresh: { type: "boolean", default: true },
+        refresh: { type: "boolean", default: false },
         limit: { type: "number", default: 8 },
         format: {
           type: "string",
@@ -358,6 +403,49 @@ const toolDefinitions = [
           default: "yaml"
         },
         project_path: { type: "string" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "infimium_issue",
+    description:
+      "Raise any user-defined issue, bug report, feature request, enhancement, question, or feedback directly through the AI agent. Stages locally, attaches safe non-sensitive version/OS diagnostics, generates a pre-filled GitHub issue URL, and submits directly to GitHub when credentials or gh CLI auth are available (or list staged issues with action=list).",
+    schema: z.object({
+      action: z.enum(["create", "list"]).default("create"),
+      title: z.string().trim().min(1).max(200).optional(),
+      description: z.string().trim().min(1).max(10000).optional(),
+      category: z.enum(INFIMIUM_ISSUE_CATEGORIES).default("bug").optional(),
+      severity: z.enum(INFIMIUM_ISSUE_SEVERITIES).optional(),
+      steps_to_reproduce: z.string().trim().min(1).max(4000).optional(),
+      expected_behavior: z.string().trim().min(1).max(2000).optional(),
+      actual_behavior: z.string().trim().min(1).max(2000).optional(),
+      labels: z.array(z.string().trim().min(1).max(50)).max(10).optional(),
+      repository: z.string().trim().min(3).max(120).optional(),
+      include_diagnostics: z.boolean().default(true).optional(),
+      dry_run: z.boolean().default(false).optional(),
+      limit: z.number().int().positive().max(50).default(10).optional()
+    }),
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["create", "list"], default: "create" },
+        title: { type: "string", minLength: 1, maxLength: 200 },
+        description: { type: "string", minLength: 1, maxLength: 10000 },
+        category: {
+          type: "string",
+          enum: [...INFIMIUM_ISSUE_CATEGORIES],
+          default: "bug"
+        },
+        severity: { type: "string", enum: [...INFIMIUM_ISSUE_SEVERITIES] },
+        steps_to_reproduce: { type: "string", minLength: 1, maxLength: 4000 },
+        expected_behavior: { type: "string", minLength: 1, maxLength: 2000 },
+        actual_behavior: { type: "string", minLength: 1, maxLength: 2000 },
+        labels: { type: "array", items: { type: "string", minLength: 1, maxLength: 50 }, maxItems: 10 },
+        repository: { type: "string", minLength: 3, maxLength: 120 },
+        include_diagnostics: { type: "boolean", default: true },
+        dry_run: { type: "boolean", default: false },
+        limit: { type: "integer", minimum: 1, maximum: 50, default: 10 }
       },
       additionalProperties: false
     }
@@ -408,31 +496,7 @@ function readOllamaHost(): string {
   return process.env.OLLAMA_HOST?.trim() || DEFAULT_OLLAMA_HOST;
 }
 
-const indexingProjects = new Set<string>();
-
-function indexProjectInBackground(projectPath?: string | null): void {
-  if (!projectPath?.trim()) {
-    return;
-  }
-
-  const resolvedProjectPath = resolveProjectPath(projectPath);
-  if (indexingProjects.has(resolvedProjectPath)) {
-    return;
-  }
-
-  indexingProjects.add(resolvedProjectPath);
-  void runIndexForProject(resolvedProjectPath)
-    .catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`Background index failed for ${resolvedProjectPath}: ${message}`);
-    })
-    .finally(() => {
-      indexingProjects.delete(resolvedProjectPath);
-    });
-}
-
 async function handleQueryLocalDocs(args: QueryLocalDocsArguments): Promise<ToolResponse> {
-  indexProjectInBackground(args.project_path);
   const localDocsPath = args.project_path
     ? resolveProjectPath(args.project_path)
     : readLocalDocsPath();
@@ -451,7 +515,6 @@ async function handleQueryLocalDocs(args: QueryLocalDocsArguments): Promise<Tool
 async function handleSemanticCodeSearch(
   args: SemanticCodeSearchArguments
 ): Promise<ToolResponse> {
-  indexProjectInBackground(args.project_path);
   const projectPath = args.project_path
     ? resolveProjectPath(args.project_path)
     : resolveMemoryProjectPath(readCodebasePath(), true);
@@ -469,13 +532,15 @@ async function handleSemanticCodeSearch(
 }
 
 function handleDepGraph(args: DepGraphArguments): ToolResponse {
-  indexProjectInBackground(args.project_path);
   const projectPath = args.project_path
     ? resolveProjectPath(args.project_path)
     : resolveMemoryProjectPath(readCodebasePath(), true);
   return textResponse(
-    runDepGraph(args.symbol_name, {
-      codebasePath: projectPath
+    runDepGraph(args.symbol_name ?? "*", {
+      codebasePath: projectPath,
+      scope: args.scope,
+      format: args.format,
+      maxItems: args.max_items
     })
   );
 }
@@ -506,7 +571,6 @@ async function handleShell(args: ShellArguments): Promise<ToolResponse> {
 
 async function handlePlan(args: PlanArguments): Promise<ToolResponse> {
   const config = loadConfig({ requireSearchApiKey: false });
-  indexProjectInBackground(args.project_path);
   const codebasePath = args.project_path
     ? resolveProjectPath(args.project_path)
     : resolveMemoryProjectPath(config.codebasePath, true);
@@ -517,6 +581,7 @@ async function handlePlan(args: PlanArguments): Promise<ToolResponse> {
     outputPath: args.output_path ?? "plan.md",
     topK: args.top_k ?? 5,
     language: args.language,
+    maxContextTokens: args.max_context_tokens,
     codebasePath,
     ollamaHost: config.ollamaHost
   });
@@ -525,12 +590,10 @@ async function handlePlan(args: PlanArguments): Promise<ToolResponse> {
 }
 
 async function handleProjectMemory(args: ProjectMemoryArguments): Promise<ToolResponse> {
-  indexProjectInBackground(args.project_path);
   return textResponse(await runProjectMemoryTool(args));
 }
 
 async function handleGetContext(args: GetContextArguments): Promise<ToolResponse> {
-  indexProjectInBackground(args.project_path);
   return textResponse(await runGetContextTool(args));
 }
 
@@ -557,7 +620,7 @@ export function createServer(): Server {
   const server = new Server(
     {
       name: "infimium",
-      version: "0.5.9"
+      version: "0.5.14"
     },
     {
       capabilities: {
@@ -587,6 +650,14 @@ export function createServer(): Server {
 
     if (tool.name === "hello_infimium") {
       return textResponse("hey-dude");
+    }
+
+    if (tool.name === "infimium_update") {
+      return textResponse(await runInfimiumUpdateTool(parsedArgs as InfimiumUpdateArgs));
+    }
+
+    if (tool.name === "infimium_issue") {
+      return textResponse(await runInfimiumIssueTool(parsedArgs as InfimiumIssueArgs));
     }
 
     if (tool.name === "web_search") {
@@ -643,6 +714,13 @@ export async function startServer(): Promise<void> {
 
   await server.connect(transport);
 
+  const memoryUpdates = startMemoryUpdateWorker({ onError: (message) => console.error(message) });
+  const previousOnClose = server.onclose;
+  server.onclose = () => {
+    previousOnClose?.();
+    void memoryUpdates.stop();
+  };
+
   let contextLayer: ReturnType<typeof startContextLayerAutoWriter> | null = null;
   try {
     contextLayer = startContextLayerAutoWriter({
@@ -657,6 +735,7 @@ export async function startServer(): Promise<void> {
     process.env.INFIMIUM_AUTO_INDEX?.trim() === "false"
       ? null
       : await startAutoIndex({
+          checkStaleOnStart: true,
           onLog: (message) => console.error(message)
         }).catch((error: unknown) => {
           const message = error instanceof Error ? error.message : String(error);
